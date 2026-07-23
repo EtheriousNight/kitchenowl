@@ -1,15 +1,22 @@
 import calendar
+from typing import Any
 from datetime import datetime, timezone, timedelta
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.sql.expression import desc
-from sqlalchemy import or_
-from app.errors import NotFoundRequest
+from sqlalchemy import or_, case
+from app.errors import InvalidUsage, NotFoundRequest
 from flask import jsonify, Blueprint
 from flask_jwt_extended import current_user, jwt_required
 from sqlalchemy import func
 from app import db
 from app.helpers import validate_args, authorize_household, RequiredRights
-from app.models import Expense, ExpensePaidFor, ExpenseCategory, HouseholdMember
+from app.models import (
+    Expense,
+    ExpensePaidFor,
+    ExpenseCategory,
+    ExpenseItem,
+    HouseholdMember,
+)
 from app.service.recalculate_balances import recalculateBalances
 from app.service.file_has_access_or_download import file_has_access_or_download
 from .schemas import (
@@ -23,6 +30,71 @@ from .schemas import (
 
 expense = Blueprint("expense", __name__)
 expenseHousehold = Blueprint("expense", __name__)
+
+
+def _replace_expense_items(
+    expense: Expense, items_args: list[dict[str, Any]], household_id: int
+) -> list[ExpenseItem]:
+    """Replace all ExpenseItem rows of the expense with the ones described by
+    items_args. Returns the newly created ExpenseItem instances."""
+    for item_data in items_args:
+        assigned_to_id = item_data.get("assigned_to_id")
+        if assigned_to_id is not None and not HouseholdMember.find_by_ids(
+            household_id, assigned_to_id
+        ):
+            raise InvalidUsage("assigned_to_id is not a member of this household")
+
+    for item in list(expense.items):
+        item.delete()
+    new_items: list[ExpenseItem] = []
+    for item_data in items_args:
+        item = ExpenseItem(
+            name=item_data["name"],
+            quantity=item_data["quantity"],
+            unit=item_data.get("unit"),
+            unit_price=item_data["unit_price"],
+            total_price=item_data["total_price"],
+            assigned_to_id=item_data.get("assigned_to_id"),
+            warning=item_data.get("warning"),
+        )
+        item.expense = expense
+        item.save()
+        new_items.append(item)
+    return new_items
+
+
+def _compute_paid_for_factors_from_items(
+    items: list[ExpenseItem], household_id: int
+) -> dict[int, int]:
+    """Compute the per-member ExpensePaidFor.factor (cents owed) implied by the
+    given items. Items without an assigned_to_id are split evenly across all
+    current household members; items assigned to a member that is no longer
+    part of the household are ignored."""
+    member_ids = {m.user_id for m in HouseholdMember.find_by_household(household_id)}
+    owed: dict[int, float] = {}
+    for item in items:
+        if item.assigned_to_id is not None:
+            if item.assigned_to_id in member_ids:
+                owed[item.assigned_to_id] = (
+                    owed.get(item.assigned_to_id, 0) + item.total_price
+                )
+        elif member_ids:
+            share = item.total_price / len(member_ids)
+            for user_id in member_ids:
+                owed[user_id] = owed.get(user_id, 0) + share
+    return {
+        user_id: round(amount * 100) for user_id, amount in owed.items() if amount > 0
+    }
+
+
+def _replace_paid_for_with_factors(expense: Expense, factors: dict[int, int]):
+    for con in list(expense.paid_for):
+        con.delete()
+    for user_id, factor in factors.items():
+        con = ExpensePaidFor(factor=factor)
+        con.expense = expense
+        con.user_id = user_id
+        con.save()
 
 
 @expenseHousehold.route("", methods=["GET"])
@@ -50,7 +122,13 @@ def getAllExpenses(args, household_id):
             .filter(ExpensePaidFor.user_id == current_user.id)
             .scalar_subquery()
         )
-        filter.append(Expense.id.in_(subquery))
+        # Also surface expenses the user paid for in full on someone else's
+        # behalf (e.g. a scanned receipt whose items were all assigned to
+        # other household members) - not just ones they owe a share of,
+        # otherwise those expenses silently vanish from the personal view.
+        filter.append(
+            or_(Expense.id.in_(subquery), Expense.paid_by_id == current_user.id)
+        )
 
     if "filter" in args:
         if None in args["filter"]:
@@ -107,6 +185,8 @@ def addExpense(args, household_id):
     expense.household_id = household_id
     if "description" in args:
         expense.description = args["description"]
+    if "store_address" in args:
+        expense.store_address = args["store_address"]
     if "date" in args:
         expense.date = datetime.fromtimestamp(args["date"] / 1000, timezone.utc)
     if "photo" in args and args["photo"] != expense.photo:
@@ -121,23 +201,30 @@ def addExpense(args, household_id):
     expense.save()
     member.expense_balance = (member.expense_balance or 0) + expense.amount
     member.save()
-    factor_sum = 0
-    for user_data in args["paid_for"]:
-        if HouseholdMember.find_by_ids(household_id, user_data["id"]):
-            factor_sum += user_data["factor"]
-    for user_data in args["paid_for"]:
-        member_for = HouseholdMember.find_by_ids(household_id, user_data["id"])
-        if member_for:
-            con = ExpensePaidFor(
-                factor=user_data["factor"],
-            )
-            con.user_id = member_for.user_id
-            con.expense = expense
-            con.save()
-            member_for.expense_balance = (member_for.expense_balance or 0) - (
-                con.factor / factor_sum
-            ) * expense.amount
-            member_for.save()
+    if "items" in args:
+        new_items = _replace_expense_items(expense, args["items"], household_id)
+        factors = _compute_paid_for_factors_from_items(new_items, household_id)
+        if factors:
+            _replace_paid_for_with_factors(expense, factors)
+        recalculateBalances(household_id)
+    else:
+        factor_sum = 0
+        for user_data in args["paid_for"]:
+            if HouseholdMember.find_by_ids(household_id, user_data["id"]):
+                factor_sum += user_data["factor"]
+        for user_data in args["paid_for"]:
+            member_for = HouseholdMember.find_by_ids(household_id, user_data["id"])
+            if member_for:
+                con = ExpensePaidFor(
+                    factor=user_data["factor"],
+                )
+                con.user_id = member_for.user_id
+                con.expense = expense
+                con.save()
+                member_for.expense_balance = (member_for.expense_balance or 0) - (
+                    con.factor / factor_sum
+                ) * expense.amount
+                member_for.save()
     return jsonify(expense.obj_to_dict())
 
 
@@ -156,6 +243,8 @@ def updateExpense(args, id):  # noqa: C901
         expense.amount = args["amount"]
     if "description" in args:
         expense.description = args["description"]
+    if "store_address" in args:
+        expense.store_address = args["store_address"]
     if "date" in args:
         expense.date = datetime.fromtimestamp(args["date"] / 1000, timezone.utc)
     if "photo" in args and args["photo"] != expense.photo:
@@ -175,7 +264,12 @@ def updateExpense(args, id):  # noqa: C901
         if member:
             expense.paid_by_id = member.user_id
     expense.save()
-    if "paid_for" in args:
+    if "items" in args:
+        new_items = _replace_expense_items(expense, args["items"], expense.household_id)
+        factors = _compute_paid_for_factors_from_items(new_items, expense.household_id)
+        if factors:
+            _replace_paid_for_with_factors(expense, factors)
+    elif "paid_for" in args:
         for con in expense.paid_for:
             user_ids = [e["id"] for e in args["paid_for"]]
             if con.user.id not in user_ids:
@@ -291,14 +385,23 @@ def getExpenseOverview(args, household_id):
             .subquery()
         )
 
-        factor = s2.c.factor
+        # Also surface expenses the user paid for in full on someone else's
+        # behalf (e.g. a scanned receipt whose items were all assigned to
+        # other household members) - not just ones they owe a share of,
+        # otherwise those expenses silently vanish from the personal view
+        # even though the user's own money paid for them.
+        factor = case(
+            (s2.c.factor != None, s2.c.factor),  # noqa: E711
+            (Expense.paid_by_id == current_user.id, 1),
+            else_=0,
+        )
 
-        by_category_query = by_category_query.filter(Expense.id.in_(filterQuery)).join(
-            s2
-        )
-        by_subframe_query = by_subframe_query.filter(Expense.id.in_(filterQuery)).join(
-            s2
-        )
+        by_category_query = by_category_query.filter(
+            or_(Expense.id.in_(filterQuery), Expense.paid_by_id == current_user.id)
+        ).outerjoin(s2, Expense.id == s2.c.expense_id)
+        by_subframe_query = by_subframe_query.filter(
+            or_(Expense.id.in_(filterQuery), Expense.paid_by_id == current_user.id)
+        ).outerjoin(s2, Expense.id == s2.c.expense_id)
 
     def getFilterForStepAgo(stepAgo: int):
         start = None

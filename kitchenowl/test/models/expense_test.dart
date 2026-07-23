@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kitchenowl/models/expense.dart';
 import 'package:kitchenowl/models/expense_category.dart';
+import 'package:kitchenowl/models/expense_item.dart';
 
 void main() {
   test("Expense should be equal", () {
@@ -88,5 +89,53 @@ void main() {
     final actual = Expense.fromJson(e.toJsonWithId());
     // Then
     expect(actual, equals(e));
+  });
+  test("Expense with items should de-/serialize", () {
+    // Given
+    // Items carry no id here: item ids are only ever produced by the
+    // server (replace-on-write) and are dropped by ExpenseItem.toJson().
+    final e = Expense(
+      id: 1,
+      name: "Name",
+      date: DateTime(2023),
+      paidById: 3,
+      paidFor: [PaidForModel(userId: 5)],
+      amount: 105,
+      items: [
+        ExpenseItem(
+          name: "Milk",
+          quantity: 1,
+          unit: "l",
+          unitPrice: 2,
+          totalPrice: 2,
+        ),
+        ExpenseItem(
+          name: "Bread",
+          quantity: 1,
+          unit: "stk",
+          unitPrice: 3,
+          totalPrice: 3,
+          assignedToId: 5,
+          warning: "quantity might be wrong",
+        ),
+      ],
+    );
+    // When
+    final actual = Expense.fromJson(e.toJsonWithId());
+    // Then
+    expect(actual, equals(e));
+  });
+  test("Expense without items should omit items key", () {
+    // Given
+    final e = Expense(
+      id: 1,
+      name: "Name",
+      date: DateTime(2023),
+      paidById: 3,
+      paidFor: [PaidForModel(userId: 5)],
+      amount: 105,
+    );
+    // Then
+    expect(e.toJson().containsKey("items"), equals(false));
   });
 }

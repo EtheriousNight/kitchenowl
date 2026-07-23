@@ -6,7 +6,7 @@ from sqlalchemy.orm import Mapped
 
 Model = db.Model
 if TYPE_CHECKING:
-    from app.models import Household, ExpenseCategory, User, File
+    from app.models import Household, ExpenseCategory, User, File, ExpenseItem
     from app.helpers.db_model_base import DbModelBase
 
     Model = DbModelBase
@@ -19,6 +19,7 @@ class Expense(Model, DbModelAuthorizeMixin):
     name: Mapped[str] = db.Column(db.String(128))
     amount: Mapped[float] = db.Column(db.Float())
     description: Mapped[str] = db.Column(db.String)
+    store_address: Mapped[str | None] = db.Column(db.String())
     date: Mapped[datetime] = db.Column(
         db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -67,6 +68,14 @@ class Expense(Model, DbModelAuthorizeMixin):
             uselist=False,
         ),
     )
+    items: Mapped[List["ExpenseItem"]] = cast(
+        Mapped[List["ExpenseItem"]],
+        db.relationship(
+            "ExpenseItem",
+            back_populates="expense",
+            cascade="all, delete-orphan",
+        ),
+    )
 
     def obj_to_dict(
         self,
@@ -87,6 +96,7 @@ class Expense(Model, DbModelAuthorizeMixin):
             .all()
         )
         res["paid_for"] = [e.obj_to_dict() for e in paidFor]
+        res["items"] = [i.obj_to_dict() for i in self.items]
         if self.category:
             res["category"] = self.category.obj_to_full_dict()
         return res

@@ -101,6 +101,8 @@ GOOGLE_CLIENT_SECRET = get_secret("GOOGLE_CLIENT_SECRET")
 APPLE_CLIENT_ID = os.getenv("APPLE_CLIENT_ID")
 APPLE_CLIENT_SECRET = get_secret("APPLE_CLIENT_SECRET")
 
+MISTRAL_API_KEY = get_secret("MISTRAL_API_KEY")
+
 SUPPORTED_LANGUAGES = {
     "en": "English",
     "en_AU": "Australian English",

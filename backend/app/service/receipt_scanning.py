@@ -1,0 +1,293 @@
+import base64
+import json
+import os
+from datetime import datetime, timezone
+from typing import Any, cast
+
+from litellm import completion
+
+from app import app
+from app.config import MISTRAL_API_KEY
+
+# Mirrors ingredient_parsing.py's LLM_MODEL/LLM_API_URL: any litellm-supported
+# vision-capable model works (mistral/pixtral-*, gpt-4o, openrouter/*, ...).
+# Kept as a separate var from LLM_MODEL since the ingredient-parsing model
+# doesn't need to support images and the two are configured independently.
+VISION_LLM_MODEL = os.getenv("VISION_LLM_MODEL")
+VISION_LLM_API_URL = os.getenv("VISION_LLM_API_URL")
+
+_PROMPT = (
+    "Du bist ein Kassenbon-Scanner. Analysiere das angehängte Bild eines "
+    "Kassenbons/einer Quittung und extrahiere die Daten exakt gemäß dem "
+    "vorgegebenen JSON-Schema. Antworte ausschließlich mit validem JSON, das "
+    "dem Schema entspricht - kein Fließtext, keine Markdown-Codeblöcke."
+)
+
+
+class ReceiptScanServiceError(Exception):
+    """Raised when the vision LLM provider itself is unreachable/erroring
+    (network failure, timeout, rate limit, non-2xx) - as opposed to
+    scanReceipt() returning None for a receipt whose content couldn't be
+    extracted. Callers should surface this as a 502/503, not the 422 used for
+    unreadable receipts."""
+
+
+# Structured-output schema passed as `response_format` to the vision LLM
+# (OpenAI-compatible `json_schema` contract, supported across providers).
+JSON_SCHEMA = {
+    "name": "response_schema",
+    "schema": {
+        "properties": {
+            "date": {
+                "description": (
+                    "Datum und ggf. Uhrzeit des Kassenbons im ISO-8601-Format "
+                    "'YYYY-MM-DDTHH:MM:SS' (24-Stunden-Format), z.B. '2024-03-05T14:32:00'. "
+                    "Falls keine Uhrzeit auf dem Beleg erkennbar ist, nur 'YYYY-MM-DD'. "
+                    "Leerstring, falls kein Datum auf dem Beleg zu finden ist. "
+                    "Wichtig: deutsche/europäische Kassenbons verwenden das Format "
+                    "TT.MM.JJJJ (Tag.Monat.Jahr), NICHT MM/DD/JJJJ - '05.03.2024' ist "
+                    "der 5. März 2024, nicht der 3. Mai."
+                ),
+                "type": "string",
+            },
+            "items": {
+                "items": {
+                    "properties": {
+                        "anzahl": {
+                            "description": "Nur Zahlen/Nummern mit Kommastellen",
+                            "type": "string",
+                        },
+                        "artikel": {
+                            "description": "Name des Artikels vom Zettel",
+                            "type": "string",
+                        },
+                        "gesamtpreis": {
+                            "description": "Gesamtpreis des Artikels (Anzahl * preis)",
+                            "type": "string",
+                        },
+                        "preis": {
+                            "description": "Preis pro Stück, kg, g",
+                            "type": "string",
+                        },
+                        "wert": {
+                            "enum": ["stk", "kg", "g", "ml", "l"],
+                            "type": "string",
+                        },
+                        "warnung": {
+                            "description": "Zeigt an, ob die OCR-Anzahl unsicher ist (z.B. 'Narzissen: OCR-Anzahl könnte falsch sein').",
+                            "type": "string",
+                        },
+                    },
+                    "required": [
+                        "anzahl",
+                        "artikel",
+                        "gesamtpreis",
+                        "preis",
+                        "wert",
+                        "warnung",
+                    ],
+                    "type": "object",
+                },
+                "type": "array",
+            },
+            "payment": {
+                "properties": {
+                    "amount": {"type": "string"},
+                    "method": {"type": "string"},
+                    "transaction_details": {"type": "string"},
+                },
+                "required": ["method", "amount", "transaction_details"],
+                "type": "object",
+            },
+            "store": {
+                "properties": {
+                    "address": {"type": "string"},
+                    "currency": {"type": "string"},
+                    "name": {"type": "string"},
+                    "phone": {"type": "string"},
+                },
+                "required": ["name", "address", "phone", "currency"],
+                "type": "object",
+            },
+            "summary": {
+                "properties": {
+                    "total_amount": {"type": "string"},
+                    "total_items": {"minLength": 1, "type": "string"},
+                },
+                "required": ["total_items", "total_amount"],
+                "type": "object",
+            },
+        },
+        "required": ["date", "store", "items", "summary", "payment"],
+        "type": "object",
+    },
+    "strict": True,
+}
+
+# Fallback formats for receipt dates that don't come back as valid ISO 8601,
+# most common European layout first (day.month.year).
+_DATE_FORMATS = (
+    "%d.%m.%Y %H:%M:%S",
+    "%d.%m.%Y %H:%M",
+    "%d.%m.%Y",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d",
+)
+
+
+def _parse_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(str(value).strip().replace(",", "."))
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_datetime(value: Any) -> int | None:
+    """Parses a receipt date/time string into epoch milliseconds (UTC).
+
+    Printed receipts never carry timezone information, so a naive parsed
+    value is treated as UTC directly rather than guessing a local zone.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value:
+        return None
+
+    dt = None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        for fmt in _DATE_FORMATS:
+            try:
+                dt = datetime.strptime(value, fmt)
+                break
+            except ValueError:
+                continue
+
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def _mapItem(raw: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        name = raw["artikel"]
+        quantity = _parse_float(raw["anzahl"])
+        unit_price = _parse_float(raw["preis"])
+        total_price = _parse_float(raw["gesamtpreis"])
+        unit = raw["wert"]
+        if quantity is None or unit_price is None or total_price is None:
+            return None
+        warnung = raw.get("warnung")
+        return {
+            "name": name,
+            "quantity": quantity,
+            "unit": unit,
+            "unit_price": unit_price,
+            "total_price": total_price,
+            "warning": warnung or None,
+        }
+    except (KeyError, TypeError):
+        return None
+
+
+def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
+    """
+    Sends the given image bytes to a configurable vision LLM (any provider
+    litellm supports, e.g. Mistral, OpenAI, OpenRouter, Ollama - see
+    VISION_LLM_MODEL) and maps the structured response into the item contract
+    used by expense creation.
+
+    Returns None when the receipt itself couldn't be read (missing/malformed
+    data). Raises ReceiptScanServiceError when the provider is unreachable or
+    erroring (network failure, timeout, rate limit, non-2xx response) - the
+    two are surfaced as different HTTP status codes by the caller.
+    """
+    if not VISION_LLM_MODEL:
+        return None
+
+    base64_image = base64.b64encode(image_bytes).decode("utf-8")
+
+    try:
+        response = completion(
+            model=VISION_LLM_MODEL,
+            api_base=VISION_LLM_API_URL,
+            # Only Mistral is routed with an explicit key here so the
+            # existing MISTRAL_API_KEY(_FILE) config keeps working unchanged;
+            # every other provider relies on litellm's own env var lookup
+            # (OPENAI_API_KEY, OPENROUTER_API_KEY, ...), same as
+            # ingredient_parsing.py already does.
+            api_key=MISTRAL_API_KEY
+            if VISION_LLM_MODEL.startswith("mistral/")
+            else None,
+            response_format={"type": "json_schema", "json_schema": JSON_SCHEMA},
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": _PROMPT},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{base64_image}"
+                            },
+                        },
+                    ],
+                }
+            ],
+            timeout=30,
+        )
+    except Exception as e:
+        # litellm normalizes provider errors (timeouts, rate limits, 5xx, auth
+        # failures, ...) into its own broad exception hierarchy - catching
+        # Exception here mirrors that "any provider failure is transient" intent.
+        app.logger.warning(f"Receipt scanning LLM request failed: {e}")
+        raise ReceiptScanServiceError from e
+
+    try:
+        content = response.choices[0].message.content
+        annotation = json.loads(content)
+        if not isinstance(annotation, dict):
+            app.logger.warning("Receipt scanning LLM response had no usable JSON")
+            return None
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        app.logger.warning(f"Failed to parse receipt scanning LLM response: {e}")
+        return None
+    annotation = cast(dict[str, Any], annotation)
+
+    items: list[dict[str, Any]] = []
+    for raw_item in annotation.get("items") or []:
+        if not isinstance(raw_item, dict):
+            continue
+        mapped = _mapItem(cast(dict[str, Any], raw_item))
+        if mapped is not None:
+            items.append(mapped)
+
+    store: dict[str, Any] = annotation.get("store") or {}
+    store_name = store.get("name") or None
+    store_address = store.get("address") or None
+
+    summary: dict[str, Any] = annotation.get("summary") or {}
+    amount = _parse_float(summary.get("total_amount"))
+    items_sum = sum(item["total_price"] for item in items) if items else None
+    if amount is None:
+        amount = items_sum
+
+    amount_mismatch = None
+    if amount is not None and items_sum is not None and abs(amount - items_sum) > 0.01:
+        amount_mismatch = round(amount - items_sum, 2)
+
+    return {
+        "items": items,
+        "store_name": store_name,
+        "store_address": store_address,
+        "amount": amount,
+        "date": _parse_datetime(annotation.get("date")),
+        "amount_mismatch": amount_mismatch,
+        "raw_response": json.dumps(annotation, ensure_ascii=False, indent=2),
+    }

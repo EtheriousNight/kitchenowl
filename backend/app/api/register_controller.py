@@ -18,6 +18,9 @@ api.household.register_blueprint(
     api.expenseHousehold, url_prefix="/<int:household_id>/expense"
 )
 api.household.register_blueprint(
+    api.expenseScanHousehold, url_prefix="/<int:household_id>/expense"
+)
+api.household.register_blueprint(
     api.itemHousehold, url_prefix="/<int:household_id>/item"
 )
 api.household.register_blueprint(

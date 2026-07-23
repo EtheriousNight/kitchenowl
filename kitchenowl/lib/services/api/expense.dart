@@ -2,10 +2,12 @@ import 'dart:convert';
 
 import 'package:kitchenowl/enums/expenselist_sorting.dart';
 import 'package:kitchenowl/enums/timeframe.dart';
+import 'package:kitchenowl/helpers/named_bytearray.dart';
 import 'package:kitchenowl/models/expense.dart';
 import 'package:kitchenowl/models/expense_category.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/expense_overview.dart';
+import 'package:kitchenowl/models/receipt_scan.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
 
 extension ExpenseApi on ApiService {
@@ -123,6 +125,17 @@ extension ExpenseApi on ApiService {
     );
 
     return res.statusCode == 200;
+  }
+
+  Future<(ReceiptScan?, int)> scanReceipt(
+    Household household,
+    NamedByteArray file,
+  ) async {
+    final res =
+        await postBytes('${householdPath(household)}$baseRoute/scan-receipt', file);
+    if (res.statusCode != 200) return (null, res.statusCode);
+
+    return (ReceiptScan.fromJson(jsonDecode(res.body)), 200);
   }
 
   Future<Map<int, ExpenseOverview>?> getExpenseOverview(

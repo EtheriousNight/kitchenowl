@@ -119,6 +119,14 @@
   "@expenseEdit": {},
   "@expenseEmpty": {},
   "@expenseFactor": {},
+  "@expenseItemsAmountMismatchDetail": {
+    "placeholders": {
+      "itemsSum": {
+        "example": "12.34 $",
+        "type": "String"
+      }
+    }
+  },
   "@expenseOverviewComparedToPreviousMonth": {},
   "@expenseOverviewExpenses": {},
   "@expenseOverviewTotalTitle": {
@@ -584,6 +592,30 @@
   "expenseEdit": "Edit expense",
   "expenseEmpty": "No expenses, start by creating one!",
   "expenseFactor": "Factor",
+  "expenseItemAdd": "Add item",
+  "expenseItemAssignedTo": "Assigned to",
+  "expenseItemPrice": "Price",
+  "expenseItemQuantity": "Quantity",
+  "expenseItemScan": "Scan receipt",
+  "expenseItemScanFailed": "Could not extract receipt data. Try again or enter it manually.",
+  "expenseItemScanNotConfigured": "Receipt scanning is not configured on this server.",
+  "expenseItemScanUpload": "Upload receipt photo",
+  "expenseItemScanRawResponse": "View raw scan response",
+  "expenseItemScanRawResponseTitle": "Raw AI response",
+  "expenseItemShared": "Shared",
+  "expenseItemSplitTitle": "Cost split",
+  "expenseItemUnit": "Unit",
+  "expenseItemUnitPrice": "Unit price",
+  "expenseItemUnitPiece": "pc",
+  "expenseItemUnitKg": "kg",
+  "expenseItemUnitG": "g",
+  "expenseItemUnitMl": "ml",
+  "expenseItemUnitL": "l",
+  "expenseItemWarningDismiss": "Mark as checked",
+  "expenseItems": "Items",
+  "expenseItemsAmountMismatch": "Item total doesn't match the expense amount",
+  "expenseItemsAmountMismatchDetail": "Items add up to {itemsSum}, which doesn't match the amount above",
+  "expenseNotes": "Notes",
   "expenseOverviewComparedToPreviousMonth": "Compared to previous months",
   "expenseOverviewExpenses": "Expenses",
   "expenseOverviewTotalTitle": "Total for {month}:",
@@ -591,6 +623,7 @@
   "expensePaidFor": "Paid for",
   "expenseReceivedBy": "Received by",
   "expenseReceivedFor": "Received for",
+  "expenseShare": "Share",
   "export": "Export",
   "features": "Features",
   "fieldCannotBeEmpty": "{field} cannot be empty.",

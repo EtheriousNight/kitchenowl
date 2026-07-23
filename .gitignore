@@ -137,3 +137,6 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+.tokensave
+/AGENTS.md
+/CLAUDE.md

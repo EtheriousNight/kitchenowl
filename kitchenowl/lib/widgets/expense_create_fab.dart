@@ -1,37 +1,151 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:kitchenowl/app.dart';
+import 'package:kitchenowl/cubits/auth_cubit.dart';
 import 'package:kitchenowl/cubits/expense_list_cubit.dart';
 import 'package:kitchenowl/cubits/household_cubit.dart';
 import 'package:kitchenowl/enums/update_enum.dart';
+import 'package:kitchenowl/helpers/named_bytearray.dart';
+import 'package:kitchenowl/kitchenowl.dart';
+import 'package:kitchenowl/models/expense.dart';
 import 'package:kitchenowl/pages/expense_add_update_page.dart';
-import 'package:kitchenowl/widgets/kitchenowl_fab.dart';
+import 'package:kitchenowl/services/api/api_service.dart';
+import 'package:kitchenowl/services/image_processing_service.dart';
 
 class ExpenseCreateFab extends StatelessWidget {
-  const ExpenseCreateFab({super.key});
+  final _fabKey = GlobalKey<ExpandableFabState>();
+
+  ExpenseCreateFab({
+    super.key,
+  });
+
+  Future<void> _scanReceiptFromCamera(BuildContext context) =>
+      _scanReceipt(context, ImageProcessingService.pickImageFromCamera);
+
+  Future<void> _scanReceiptFromFile(BuildContext context) =>
+      _scanReceipt(context, ImageProcessingService.pickImageFromFile);
+
+  Future<void> _scanReceipt(
+    BuildContext context,
+    Future<NamedByteArray?> Function() pickImage,
+  ) async {
+    if (App.isOffline || App.isForcedOffline) {
+      showSnackbar(
+        context: context,
+        content: Text(AppLocalizations.of(context)!.offlineMessage),
+      );
+      return;
+    }
+
+    final household = BlocProvider.of<HouseholdCubit>(context).state.household;
+
+    final NamedByteArray? file = await pickImage();
+    if (file == null) return;
+    if (!context.mounted) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    );
+
+    final (scan, statusCode) =
+        await ApiService.getInstance().scanReceipt(household, file);
+    if (!context.mounted) return;
+    Navigator.of(context, rootNavigator: true).pop();
+    if (!context.mounted) return;
+
+    if (scan == null) {
+      showSnackbar(
+        context: context,
+        content: Text(
+          statusCode == 503
+              ? AppLocalizations.of(context)!.expenseItemScanNotConfigured
+              : AppLocalizations.of(context)!.expenseItemScanFailed,
+        ),
+      );
+      return;
+    }
+
+    final user = BlocProvider.of<AuthCubit>(context).getUser();
+    final data = await Navigator.of(context).push<UpdateEnum>(
+      MaterialPageRoute(
+        builder: (context) => AddUpdateExpensePage(
+          household: household,
+          expense: Expense(
+            name: scan.storeName ?? '',
+            amount: scan.amount ??
+                scan.items.fold(0, (p, i) => p + i.totalPrice),
+            date: scan.date,
+            storeAddress: scan.storeAddress,
+            // Already persisted by the scan endpoint - reuse it instead of
+            // re-uploading the same bytes again.
+            image: scan.photo,
+            paidById: user?.id ?? household.member![0].id,
+            paidFor: household.member!
+                .map((e) => PaidForModel(userId: e.id, factor: 1))
+                .toList(),
+            items: scan.items,
+          ),
+          scanStoreAddress: scan.storeAddress,
+          scanRawResponse: scan.rawResponse,
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (data == UpdateEnum.updated) {
+      BlocProvider.of<ExpenseListCubit>(context).refresh();
+      BlocProvider.of<HouseholdCubit>(context).refresh();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return KitchenOwlFab(
-      openBuilder: (BuildContext ctx, VoidCallback _) {
-        return AddUpdateExpensePage(
-          household: BlocProvider.of<HouseholdCubit>(context).state.household,
-          suggestedNames: Map.fromEntries(
-            BlocProvider.of<ExpenseListCubit>(context)
-                .state
-                .expenses
-                .map((e) => MapEntry(e.name.trim(), e))
-                .take(25)
-                .toList()
-                .reversed,
+    return ExpandableFab(
+      key: _fabKey,
+      distance: 70,
+      openIcon: const Icon(Icons.add),
+      children: [
+        if (ImageProcessingService.isCameraScanSupported)
+          Tooltip(
+            message: AppLocalizations.of(context)!.expenseItemScan,
+            child: FloatingActionButton(
+              heroTag: null,
+              onPressed: () => _scanReceiptFromCamera(context),
+              child: const Icon(Icons.camera_alt),
+            ),
           ),
-        );
-      },
-      onClosed: (data) {
-        if (data == UpdateEnum.updated) {
-          BlocProvider.of<ExpenseListCubit>(context).refresh();
-          BlocProvider.of<HouseholdCubit>(context).refresh();
-        }
-      },
+        Tooltip(
+          message: AppLocalizations.of(context)!.expenseItemScanUpload,
+          child: FloatingActionButton(
+            heroTag: null,
+            onPressed: () => _scanReceiptFromFile(context),
+            child: const Icon(Icons.upload_file),
+          ),
+        ),
+        KitchenOwlFab(
+          openBuilder: (BuildContext ctx, VoidCallback _) {
+            return AddUpdateExpensePage(
+              household: BlocProvider.of<HouseholdCubit>(context).state.household,
+              suggestedNames: Map.fromEntries(
+                BlocProvider.of<ExpenseListCubit>(context)
+                    .state
+                    .expenses
+                    .map((e) => MapEntry(e.name.trim(), e))
+                    .take(25)
+                    .toList()
+                    .reversed,
+              ),
+            );
+          },
+          onClosed: (data) {
+            if (data == UpdateEnum.updated) {
+              BlocProvider.of<ExpenseListCubit>(context).refresh();
+              BlocProvider.of<HouseholdCubit>(context).refresh();
+            }
+          },
+        )
+      ],
     );
   }
 }

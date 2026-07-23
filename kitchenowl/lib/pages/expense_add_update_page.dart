@@ -11,6 +11,7 @@ import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/expense_category.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/member.dart';
+import 'package:kitchenowl/widgets/expense_add_update/expense_items_widget.dart';
 import 'package:kitchenowl/widgets/expense_add_update/paid_for_widget.dart';
 import 'package:responsive_builder/responsive_builder.dart';
 
@@ -18,12 +19,16 @@ class AddUpdateExpensePage extends StatefulWidget {
   final Household household;
   final Expense? expense;
   final Map<String, Expense?>? suggestedNames;
+  final String? scanStoreAddress;
+  final String? scanRawResponse;
 
   AddUpdateExpensePage({
     super.key,
     this.expense,
     required this.household,
     this.suggestedNames,
+    this.scanStoreAddress,
+    this.scanRawResponse,
   }) : assert(household.member != null);
 
   @override
@@ -83,6 +88,31 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
             ? AppLocalizations.of(context)!.expenseEdit
             : AppLocalizations.of(context)!.expenseAdd),
         actions: [
+          if (widget.scanRawResponse != null)
+            IconButton(
+              icon: const Icon(Icons.data_object),
+              tooltip: AppLocalizations.of(context)!.expenseItemScanRawResponse,
+              onPressed: () => showDialog(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: Text(
+                    AppLocalizations.of(context)!.expenseItemScanRawResponseTitle,
+                  ),
+                  content: SizedBox(
+                    width: double.maxFinite,
+                    child: SingleChildScrollView(
+                      child: SelectableText(widget.scanRawResponse!),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: Text(AppLocalizations.of(context)!.cancel),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (mobileLayout)
             BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
               bloc: cubit,
@@ -178,6 +208,28 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                           ),
                         ),
                       ),
+                      if ((widget.scanStoreAddress ??
+                              widget.expense?.storeAddress) !=
+                          null &&
+                          (widget.scanStoreAddress ??
+                                  widget.expense?.storeAddress)!
+                              .isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.location_on_outlined, size: 18),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                (widget.scanStoreAddress ??
+                                    widget.expense?.storeAddress)!,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       TextField(
                         onChanged: cubit.setDescription,
@@ -188,7 +240,7 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                           border: const OutlineInputBorder(
                             borderRadius: BorderRadius.all(Radius.circular(14)),
                           ),
-                          labelText: AppLocalizations.of(context)!.description,
+                          labelText: AppLocalizations.of(context)!.expenseNotes,
                           hintText:
                               AppLocalizations.of(context)!.writeMarkdownHere,
                         ),
@@ -271,6 +323,52 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                           labelText:
                               AppLocalizations.of(context)!.expenseAmount,
                         ),
+                      ),
+                      BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
+                        bloc: cubit,
+                        buildWhen: (previous, current) =>
+                            previous.items != current.items ||
+                            previous.amount != current.amount,
+                        builder: (context, state) {
+                          final mismatch = cubit.itemsAmountMismatch;
+                          if (mismatch == null) return const SizedBox.shrink();
+                          final itemsSum =
+                              state.items.fold(0.0, (p, i) => p + i.totalPrice);
+                          final colorScheme = Theme.of(context).colorScheme;
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.amber.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: Colors.amber),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: Colors.amber,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      AppLocalizations.of(context)!
+                                          .expenseItemsAmountMismatchDetail(
+                                        NumberFormat.simpleCurrency(
+                                          locale: widget.household.language,
+                                        ).format(itemsSum),
+                                      ),
+                                      style: TextStyle(
+                                        color: colorScheme.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
                       ),
                       const SizedBox(height: 16),
                       BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
@@ -429,27 +527,46 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                       BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
                         bloc: cubit,
                         buildWhen: (previous, current) =>
-                            previous.isIncome != current.isIncome,
-                        builder: (context, state) => Text(
-                          state.isIncome
-                              ? AppLocalizations.of(context)!.expenseReceivedFor
-                              : AppLocalizations.of(context)!.expensePaidFor,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                            previous.isIncome != current.isIncome ||
+                            previous.items != current.items,
+                        builder: (context, state) => state.items.isEmpty
+                            ? Text(
+                                state.isIncome
+                                    ? AppLocalizations.of(context)!
+                                        .expenseReceivedFor
+                                    : AppLocalizations.of(context)!
+                                        .expensePaidFor,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              )
+                            : const SizedBox.shrink(),
                       ),
                       const Divider(),
                     ],
                   ),
                 ),
               ),
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, i) => PaidForWidget(
-                    user: widget.household.member![i],
-                    cubit: cubit,
-                    locale: widget.household.language,
-                  ),
-                  childCount: widget.household.member?.length ?? 0,
+              SliverToBoxAdapter(
+                child: BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
+                  bloc: cubit,
+                  buildWhen: (previous, current) =>
+                      previous.items != current.items,
+                  builder: (context, state) => state.items.isEmpty
+                      ? Column(
+                          children: [
+                            for (final member
+                                in widget.household.member ?? const [])
+                              PaidForWidget(
+                                user: member,
+                                cubit: cubit,
+                                locale: widget.household.language,
+                              ),
+                          ],
+                        )
+                      : ExpenseItemsWidget(
+                          cubit: cubit,
+                          household: widget.household,
+                          locale: widget.household.language,
+                        ),
                 ),
               ),
               if (isUpdate)

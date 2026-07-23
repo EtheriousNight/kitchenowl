@@ -15,6 +15,25 @@ from app.util.filename_validator import allowed_file
 upload = Blueprint("upload", __name__)
 
 
+def save_image_file(image_bytes: bytes, original_filename: str, user_id: int) -> File:
+    """Persists raw image bytes as a new `File` row, mirroring `upload_file()`'s
+    filename/blurhash handling. Shared with the receipt-scan endpoint, which
+    already holds the bytes in memory and doesn't have a werkzeug `FileStorage`."""
+    filename = secure_filename(
+        str(uuid.uuid4()) + "." + original_filename.rsplit(".", 1)[1].lower()
+    )
+    with open(os.path.join(UPLOAD_FOLDER, filename), "wb") as out:
+        out.write(image_bytes)
+    blur = None
+    try:
+        with Image.open(os.path.join(UPLOAD_FOLDER, filename)) as image:
+            image.thumbnail((100, 100))
+            blur = blurhash.encode(image, x_components=4, y_components=3)
+    except Exception:
+        pass
+    return File(filename=filename, blur_hash=blur, created_by=user_id).save()
+
+
 @upload.route("", methods=["POST"])
 @jwt_required()
 def upload_file():
@@ -28,20 +47,7 @@ def upload_file():
         return jsonify({"msg": "missing filename"})
 
     if file and file.filename and allowed_file(file.filename):
-        filename = secure_filename(
-            str(uuid.uuid4()) + "." + file.filename.rsplit(".", 1)[1].lower()
-        )
-        file.save(os.path.join(UPLOAD_FOLDER, filename))
-        blur = None
-        try:
-            with Image.open(os.path.join(UPLOAD_FOLDER, filename)) as image:
-                image.thumbnail((100, 100))
-                blur = blurhash.encode(image, x_components=4, y_components=3)
-        except FileNotFoundError:
-            return None
-        except Exception:
-            pass
-        f = File(filename=filename, blur_hash=blur, created_by=current_user.id).save()
+        f = save_image_file(file.read(), file.filename, current_user.id)
         return jsonify(f.obj_to_dict())
 
     raise Exception("Invalid usage.")

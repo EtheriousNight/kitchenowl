@@ -2,6 +2,7 @@ from .user import User
 from .item import Item
 from .association import Association
 from .expense import Expense, ExpensePaidFor
+from .expense_item import ExpenseItem
 from .settings import Settings
 from .history import History, Status
 from .recipe import RecipeTags, RecipeItems, Recipe

@@ -4,18 +4,30 @@ import 'package:kitchenowl/helpers/named_bytearray.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/expense.dart';
 import 'package:kitchenowl/models/expense_category.dart';
+import 'package:kitchenowl/models/expense_item.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/user.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
+import 'package:kitchenowl/services/transaction_handler.dart';
+import 'package:kitchenowl/services/transactions/expense.dart';
 
 class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
   final Household household;
 
   final Expense expense;
+  final TransactionHandler _transactionHandler;
+
   AddUpdateExpenseCubit(
+    Household household, [
+    Expense expense = const Expense(paidById: 0),
+  ]) : this.forTesting(TransactionHandler.getInstance(), household, expense);
+
+  AddUpdateExpenseCubit.forTesting(
+    TransactionHandler transactionHandler,
     this.household, [
     this.expense = const Expense(paidById: 0),
-  ]) : super(AddUpdateExpenseState(
+  ])  : _transactionHandler = transactionHandler,
+        super(AddUpdateExpenseState(
           amount: expense.amount.abs(),
           description: expense.description ?? "",
           date: expense.date ?? DateTime.now(),
@@ -23,6 +35,7 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
           name: expense.name,
           paidBy: expense.paidById,
           paidFor: expense.paidFor,
+          items: expense.items,
           excludeFromStatistics: expense.excludeFromStatistics,
           category: expense.category,
           categories: expense.category == null ? const [] : [expense.category!],
@@ -41,39 +54,49 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
             : await ApiService.getInstance().uploadBytes(_state.image!);
       }
       if (expense.id == null) {
-        await ApiService.getInstance().addExpense(
-          household,
-          Expense(
-            amount: amount,
-            name: _state.name,
-            description: _state.description,
-            date: _state.date,
-            image: image ?? expense.image,
-            excludeFromStatistics: _state.excludeFromStatistics,
-            paidById: _state.paidBy,
-            paidFor: _state.paidFor,
-            category: _state.category,
+        await _transactionHandler.runTransaction(
+          TransactionExpenseAdd(
+            household: household,
+            expense: Expense(
+              amount: amount,
+              name: _state.name,
+              description: _state.description,
+              storeAddress: expense.storeAddress,
+              date: _state.date,
+              image: image ?? expense.image,
+              excludeFromStatistics: _state.excludeFromStatistics,
+              paidById: _state.paidBy,
+              paidFor: _state.paidFor,
+              items: _state.items,
+              category: _state.category,
+            ),
           ),
         );
       } else {
-        await ApiService.getInstance().updateExpense(expense.copyWith(
-          name: _state.name,
-          description: _state.description,
-          amount: amount,
-          date: _state.date,
-          image: image,
-          excludeFromStatistics: _state.excludeFromStatistics,
-          paidById: _state.paidBy,
-          paidFor: _state.paidFor,
-          category: Nullable(_state.category),
-        ));
+        await _transactionHandler.runTransaction(
+          TransactionExpenseUpdate(
+            expense: expense.copyWith(
+              name: _state.name,
+              description: _state.description,
+              amount: amount,
+              date: _state.date,
+              image: image,
+              excludeFromStatistics: _state.excludeFromStatistics,
+              paidById: _state.paidBy,
+              paidFor: _state.paidFor,
+              items: _state.items,
+              category: Nullable(_state.category),
+            ),
+          ),
+        );
       }
     }
   }
 
   Future<bool> deleteExpense() async {
     if (expense.id != null) {
-      return ApiService.getInstance().deleteExpense(expense);
+      return _transactionHandler
+          .runTransaction(TransactionExpenseRemove(expense: expense));
     }
 
     return false;
@@ -161,6 +184,64 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
     }
   }
 
+  void addItem(ExpenseItem item) {
+    emit(state.copyWith(items: List.of(state.items)..add(item)));
+  }
+
+  void updateItemAt(int index, ExpenseItem item) {
+    final items = List<ExpenseItem>.of(state.items);
+    items[index] = item;
+    emit(state.copyWith(items: items));
+  }
+
+  void removeItemAt(int index) {
+    final items = List<ExpenseItem>.of(state.items)..removeAt(index);
+    emit(state.copyWith(items: items));
+  }
+
+  void reorderItemAt(int oldIndex, int newIndex) {
+    final items = List<ExpenseItem>.of(state.items);
+    items.insert(newIndex, items.removeAt(oldIndex));
+    emit(state.copyWith(items: items));
+  }
+
+  void clearItems() {
+    emit(state.copyWith(items: const []));
+  }
+
+  /// A preview of how [state.items] would be split across the household
+  /// members, mirroring the server-side computation in expense_controller.py.
+  Map<int, double> previewItemSplit() {
+    final memberIds = household.member?.map((e) => e.id).toList() ?? const [];
+    final owed = <int, double>{};
+    for (final item in state.items) {
+      if (item.assignedToId != null) {
+        if (memberIds.contains(item.assignedToId)) {
+          owed[item.assignedToId!] =
+              (owed[item.assignedToId!] ?? 0) + item.totalPrice;
+        }
+      } else if (memberIds.isNotEmpty) {
+        final share = item.totalPrice / memberIds.length;
+        for (final userId in memberIds) {
+          owed[userId] = (owed[userId] ?? 0) + share;
+        }
+      }
+    }
+
+    return owed;
+  }
+
+  /// The difference between [state.amount] and the sum of [state.items]'
+  /// total prices, or `null` if there are no items or they add up (within a
+  /// rounding epsilon). Surfaces both OCR-time inconsistencies on the source
+  /// receipt and mistakes introduced by later manual edits.
+  double? get itemsAmountMismatch {
+    if (state.items.isEmpty) return null;
+    final itemsSum = state.items.fold(0.0, (p, i) => p + i.totalPrice);
+    final delta = state.amount - itemsSum;
+    return delta.abs() > 0.01 ? delta : null;
+  }
+
   Future<void> _getCategories() async {
     final categories =
         (await ApiService.getInstance().getExpenseCategories(household)) ?? [];
@@ -182,6 +263,7 @@ class AddUpdateExpenseState extends Equatable {
   final int paidBy;
   final bool excludeFromStatistics;
   final List<PaidForModel> paidFor;
+  final List<ExpenseItem> items;
   final ExpenseCategory? category;
   final List<ExpenseCategory> categories;
 
@@ -196,6 +278,7 @@ class AddUpdateExpenseState extends Equatable {
     required this.date,
     this.category,
     this.paidFor = const [],
+    this.items = const [],
     this.categories = const [],
   });
 
@@ -209,6 +292,7 @@ class AddUpdateExpenseState extends Equatable {
     NamedByteArray? image,
     bool? excludeFromStatistics,
     List<PaidForModel>? paidFor,
+    List<ExpenseItem>? items,
     ExpenseCategory? category,
     List<ExpenseCategory>? categories,
   }) =>
@@ -224,6 +308,7 @@ class AddUpdateExpenseState extends Equatable {
         category: category ?? this.category,
         paidBy: paidBy ?? this.paidBy,
         paidFor: paidFor ?? this.paidFor,
+        items: items ?? this.items,
         categories: categories ?? this.categories,
       );
 
@@ -240,11 +325,13 @@ class AddUpdateExpenseState extends Equatable {
         category: category,
         paidBy: paidBy,
         paidFor: paidFor,
+        items: items,
         excludeFromStatistics: excludeFromStatistics,
         categories: categories ?? this.categories,
       );
 
-  bool isValid() => name.isNotEmpty && amount != 0 && paidFor.isNotEmpty;
+  bool isValid() =>
+      name.isNotEmpty && amount != 0 && (items.isNotEmpty || paidFor.isNotEmpty);
 
   @override
   List<Object?> get props => [
@@ -259,5 +346,6 @@ class AddUpdateExpenseState extends Equatable {
         category,
         categories,
         paidFor,
+        items,
       ];
 }

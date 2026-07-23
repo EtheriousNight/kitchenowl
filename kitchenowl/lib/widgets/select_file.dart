@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:kitchenowl/helpers/named_bytearray.dart';
 import 'package:kitchenowl/kitchenowl.dart';
+import 'package:kitchenowl/services/image_processing_service.dart';
 
 Future<NamedByteArray?> selectFile({
   required BuildContext context,
@@ -75,13 +75,7 @@ Future<NamedByteArray?> selectFile({
       if (i == null) return null;
       if (i == -1) return NamedByteArray.empty;
     }
-    FilePickerResult? result = await FilePicker.pickFiles(
-      type: FileType.image,
-      withData: true,
-    );
-    if (result != null && result.files.first.name.isNotEmpty) {
-      return NamedByteArray(result.files.first.name, result.files.first.bytes!);
-    }
+    return ImageProcessingService.pickAndProcessFile();
   }
 
   return null;

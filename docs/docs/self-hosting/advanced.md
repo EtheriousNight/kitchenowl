@@ -63,6 +63,10 @@ Environment variables for `tombursch/kitchenowl` and `tombursch/kitchenowl-backe
 | `LLM_MODEL`                                |                            | Set a custom ingredient detection strategy for scraped recipes from the web. More at [Ingredient Parsing](./ingredient_parsing.md)                    |
 | `LLM_API_URL`                              |                            |                                                                                                                                                       |
 | `OPENAI_API_KEY`/`OPENROUTER_API_KEY`/etc. |                            | Depends on which provider you choose. See [LiteLLM docs](https://docs.litellm.ai/docs/providers)                                                      |
+| `VISION_LLM_MODEL`                         |                            | Enables scanning receipt photos when adding an expense. Must be a vision-capable model. More at [Receipt Scanning](./receipt_scanning.md)             |
+| `VISION_LLM_API_URL`                       |                            |                                                                                                                                                       |
+| `MISTRAL_API_KEY`                          |                            | Required when `VISION_LLM_MODEL` is a `mistral/...` model. See [Receipt Scanning](./receipt_scanning.md)                                              |
+| `MISTRAL_API_KEY_FILE`                     |                            | Allows setting MISTRAL_API_KEY from a file path, will override MISTRAL_API_KEY                                                                       |
 | `BASE_HREF`                                |                            | Sets the subdirectory KitchenOwl is hosted at. Must begin and end with a slash `/`. Only applicable to `tombursch/kitchenowl`                         |
 
 Additionally, to setting these environment variables you can also override the start command to scale the backend up.

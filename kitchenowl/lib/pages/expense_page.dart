@@ -108,6 +108,26 @@ class _ExpensePageState extends State<ExpensePage> {
                           style: Theme.of(context).textTheme.displayMedium,
                           textAlign: TextAlign.center,
                         ),
+                        if (state.expense.storeAddress != null &&
+                            state.expense.storeAddress!.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.location_on_outlined, size: 16),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    state.expense.storeAddress!,
+                                    style: Theme.of(context).textTheme.bodySmall,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         if (state.expense.category != null)
                           Padding(
                             padding: const EdgeInsets.only(top: 8, bottom: 8),
@@ -119,13 +139,26 @@ class _ExpensePageState extends State<ExpensePage> {
                           ),
                         if (state.expense.description != null &&
                             state.expense.description!.isNotEmpty)
-                          Card(
-                            margin: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: KitchenOwlMarkdownBody(
-                                data: state.expense.description!,
-                              ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  AppLocalizations.of(context)!.expenseNotes,
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 8),
+                                Card(
+                                  margin: EdgeInsets.zero,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: KitchenOwlMarkdownBody(
+                                      data: state.expense.description!,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         const SizedBox(height: 24),
@@ -155,7 +188,7 @@ class _ExpensePageState extends State<ExpensePage> {
                                       Theme.of(context).textTheme.titleMedium,
                                 ),
                               ),
-                              Text(AppLocalizations.of(context)!.expenseFactor),
+                              Text(AppLocalizations.of(context)!.expenseShare),
                             ],
                           ),
                         ),
@@ -172,6 +205,11 @@ class _ExpensePageState extends State<ExpensePage> {
                         final member = state.household.member?.firstWhereOrNull(
                           (e) => e.id == state.expense.paidFor[i].userId,
                         );
+                        final factorSum = state.expense.paidFor
+                            .fold(0, (p, v) => p + v.factor);
+                        final share = factorSum == 0
+                            ? 0.0
+                            : state.expense.paidFor[i].factor / factorSum;
                         return ListTile(
                           leading: member != null
                               ? UserCircleAvatar(user: member)
@@ -181,15 +219,10 @@ class _ExpensePageState extends State<ExpensePage> {
                           ),
                           subtitle: Text(NumberFormat.simpleCurrency(
                                   locale: state.household.language)
-                              .format(
-                            (state.expense.amount *
-                                    state.expense.paidFor[i].factor /
-                                    state.expense.paidFor
-                                        .fold(0, (p, v) => p + v.factor))
-                                .abs(),
-                          )),
+                              .format((state.expense.amount * share).abs())),
                           trailing: Text(
-                            state.expense.paidFor[i].factor.toString(),
+                            NumberFormat.percentPattern(state.household.language)
+                                .format(share),
                           ),
                         );
                       },
@@ -197,6 +230,44 @@ class _ExpensePageState extends State<ExpensePage> {
                     ),
                   ),
                 ),
+                if (state.expense.items.isNotEmpty)
+                  SliverCrossAxisConstrained(
+                    maxCrossAxisExtent: 1600,
+                    child: SliverList(
+                      delegate: SliverChildListDelegate([
+                        const Divider(indent: 16, endIndent: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Text(
+                            AppLocalizations.of(context)!.expenseItems,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        for (final item in state.expense.items)
+                          ListTile(
+                            title: Text(item.name),
+                            subtitle: Text(
+                              [
+                                if (item.unit != null)
+                                  "${item.quantity} ${item.unit}"
+                                else
+                                  "${item.quantity}",
+                                state.household.member?.firstWhereOrNull(
+                                      (e) => e.id == item.assignedToId,
+                                    )?.name ??
+                                    AppLocalizations.of(context)!
+                                        .expenseItemShared,
+                              ].join(" · "),
+                            ),
+                            trailing: Text(
+                              NumberFormat.simpleCurrency(
+                                      locale: state.household.language)
+                                  .format(item.totalPrice),
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ),
                 SliverToBoxAdapter(
                   child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
                 ),
