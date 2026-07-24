@@ -128,9 +128,9 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Take recipe images</string>
+	<string>Take photos for recipes and to scan receipts</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Select recipe images</string>
+	<string>Select photos for recipes and receipts</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
