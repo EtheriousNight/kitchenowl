@@ -80,14 +80,16 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
     if (!context.mounted) return;
 
     if (scan == null) {
-      showSnackbar(
-        context: context,
-        content: Text(
-          statusCode == 503
-              ? AppLocalizations.of(context)!.expenseItemScanNotConfigured
-              : AppLocalizations.of(context)!.expenseItemScanFailed,
-        ),
-      );
+      final String message;
+      switch (statusCode) {
+        case 503:
+          message = AppLocalizations.of(context)!.expenseItemScanNotConfigured;
+        case 502:
+          message = AppLocalizations.of(context)!.expenseItemScanUnavailable;
+        default:
+          message = AppLocalizations.of(context)!.expenseItemScanFailed;
+      }
+      showSnackbar(context: context, content: Text(message));
       return;
     }
 

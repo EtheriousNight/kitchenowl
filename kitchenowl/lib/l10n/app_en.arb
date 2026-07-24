@@ -599,6 +599,7 @@
   "expenseItemScan": "Scan receipt",
   "expenseItemScanFailed": "Could not extract receipt data. Try again or enter it manually.",
   "expenseItemScanNotConfigured": "Receipt scanning is not configured on this server.",
+  "expenseItemScanUnavailable": "Receipt scanning is temporarily unavailable. Please try again later.",
   "expenseItemScanUpload": "Upload receipt photo",
   "expenseItemScanRawResponse": "View raw scan response",
   "expenseItemScanRawResponseTitle": "Raw AI response",
