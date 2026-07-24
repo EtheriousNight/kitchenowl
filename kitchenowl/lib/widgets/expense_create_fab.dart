@@ -12,12 +12,22 @@ import 'package:kitchenowl/pages/expense_add_update_page.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
 import 'package:kitchenowl/services/image_processing_service.dart';
 
-class ExpenseCreateFab extends StatelessWidget {
-  final _fabKey = GlobalKey<ExpandableFabState>();
-
-  ExpenseCreateFab({
+class ExpenseCreateFab extends StatefulWidget {
+  const ExpenseCreateFab({
     super.key,
   });
+
+  @override
+  State<ExpenseCreateFab> createState() => _ExpenseCreateFabState();
+}
+
+class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
+  final _fabKey = GlobalKey<ExpandableFabState>();
+
+  // Guards against a second tap opening a second camera/file picker while the
+  // first one is still on screen (the loading dialog only covers the network
+  // request that follows, not the picker itself).
+  bool _isScanning = false;
 
   Future<void> _scanReceiptFromCamera(BuildContext context) =>
       _scanReceipt(context, ImageProcessingService.pickImageFromCamera);
@@ -29,6 +39,8 @@ class ExpenseCreateFab extends StatelessWidget {
     BuildContext context,
     Future<NamedByteArray?> Function() pickImage,
   ) async {
+    if (_isScanning) return;
+
     if (App.isOffline || App.isForcedOffline) {
       showSnackbar(
         context: context,
@@ -37,6 +49,18 @@ class ExpenseCreateFab extends StatelessWidget {
       return;
     }
 
+    setState(() => _isScanning = true);
+    try {
+      await _runScan(context, pickImage);
+    } finally {
+      if (mounted) setState(() => _isScanning = false);
+    }
+  }
+
+  Future<void> _runScan(
+    BuildContext context,
+    Future<NamedByteArray?> Function() pickImage,
+  ) async {
     final household = BlocProvider.of<HouseholdCubit>(context).state.household;
 
     final NamedByteArray? file = await pickImage();
@@ -111,7 +135,8 @@ class ExpenseCreateFab extends StatelessWidget {
             message: AppLocalizations.of(context)!.expenseItemScan,
             child: FloatingActionButton(
               heroTag: null,
-              onPressed: () => _scanReceiptFromCamera(context),
+              onPressed:
+                  _isScanning ? null : () => _scanReceiptFromCamera(context),
               child: const Icon(Icons.camera_alt),
             ),
           ),
@@ -119,7 +144,7 @@ class ExpenseCreateFab extends StatelessWidget {
           message: AppLocalizations.of(context)!.expenseItemScanUpload,
           child: FloatingActionButton(
             heroTag: null,
-            onPressed: () => _scanReceiptFromFile(context),
+            onPressed: _isScanning ? null : () => _scanReceiptFromFile(context),
             child: const Icon(Icons.upload_file),
           ),
         ),
