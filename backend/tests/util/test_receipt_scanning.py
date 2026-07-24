@@ -30,12 +30,6 @@ def test_parse_datetime(value, expected):
     assert receipt_scanning._parse_datetime(value) == expected
 
 
-def _mock_response(annotation: dict) -> MagicMock:
-    mock = MagicMock()
-    mock.choices = [MagicMock(message=MagicMock(content=json.dumps(annotation)))]
-    return mock
-
-
 def _annotation(**overrides) -> dict:
     base = {
         "date": "05.03.2024 14:32",
@@ -62,13 +56,99 @@ def _annotation(**overrides) -> dict:
     return base
 
 
+def _mock_completion_response(annotation: dict) -> MagicMock:
+    mock = MagicMock()
+    mock.choices = [MagicMock(message=MagicMock(content=json.dumps(annotation)))]
+    return mock
+
+
+def _mock_ocr_response(annotation: dict) -> MagicMock:
+    mock = MagicMock()
+    mock.status_code = 200
+    mock.json.return_value = {"document_annotation": json.dumps(annotation)}
+    return mock
+
+
+def _use_litellm(monkeypatch, model="mistral/pixtral-large-latest"):
+    """Forces the litellm path regardless of the ambient MISTRAL_API_KEY
+    (e.g. from a real backend/.env) so tests are deterministic."""
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", "litellm")
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", model)
+
+
+def _use_mistral_ocr(monkeypatch, api_key="test-key"):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", "mistral")
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", api_key)
+
+
+# --- Provider selection (OCR_PROVIDER / MISTRAL_API_KEY / VISION_LLM_MODEL) ---
+
+
+def test_not_configured_when_nothing_is_set(monkeypatch):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", None)
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", None)
+
+    assert receipt_scanning.is_configured() is False
+    assert receipt_scanning.scanReceipt(b"fake-bytes") is None
+
+
+def test_auto_detects_mistral_when_only_mistral_key_is_set(monkeypatch):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", None)
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", None)
+
+    assert receipt_scanning._active_provider() == "mistral"
+    assert receipt_scanning.is_configured() is True
+
+
+def test_auto_detects_litellm_when_only_vision_model_is_set(monkeypatch):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", None)
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", "gpt-4o")
+
+    assert receipt_scanning._active_provider() == "litellm"
+    assert receipt_scanning.is_configured() is True
+
+
+def test_mistral_takes_priority_when_both_are_set_without_explicit_override(
+    monkeypatch,
+):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", None)
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", "gpt-4o")
+
+    # Backward compatible with the original Mistral-only behavior.
+    assert receipt_scanning._active_provider() == "mistral"
+
+
+def test_explicit_ocr_provider_overrides_auto_detection(monkeypatch):
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", "litellm")
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", "gpt-4o")
+
+    assert receipt_scanning._active_provider() == "litellm"
+
+
+def test_explicit_ocr_provider_without_its_config_is_not_configured(monkeypatch):
+    """An explicit choice for a provider that isn't actually configured is
+    treated as a config error, not a silent fallback to the other provider."""
+    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", "mistral")
+    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", None)
+    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", "gpt-4o")
+
+    assert receipt_scanning._active_provider() is None
+    assert receipt_scanning.is_configured() is False
+
+
+# --- Shared annotation -> expense-item mapping (exercised via the litellm path) ---
+
+
 def test_scan_receipt_extracts_store_address_and_date(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    _use_litellm(monkeypatch)
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(_annotation()),
+        return_value=_mock_completion_response(_annotation()),
     ):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
@@ -80,13 +160,11 @@ def test_scan_receipt_extracts_store_address_and_date(monkeypatch):
 
 
 def test_scan_receipt_flags_amount_mismatch(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    _use_litellm(monkeypatch)
     annotation = _annotation(summary={"total_items": "1", "total_amount": "5,0"})
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(annotation),
+        return_value=_mock_completion_response(annotation),
     ):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
@@ -96,12 +174,10 @@ def test_scan_receipt_flags_amount_mismatch(monkeypatch):
 
 
 def test_scan_receipt_no_mismatch_when_totals_match(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    _use_litellm(monkeypatch)
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(_annotation()),
+        return_value=_mock_completion_response(_annotation()),
     ):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
@@ -110,13 +186,11 @@ def test_scan_receipt_no_mismatch_when_totals_match(monkeypatch):
 
 
 def test_scan_receipt_missing_date_is_none(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    _use_litellm(monkeypatch)
     annotation = _annotation(date="")
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(annotation),
+        return_value=_mock_completion_response(annotation),
     ):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
@@ -124,17 +198,11 @@ def test_scan_receipt_missing_date_is_none(monkeypatch):
     assert result["date"] is None
 
 
-def test_scan_receipt_returns_none_when_not_configured(monkeypatch):
-    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", None)
-    result = receipt_scanning.scanReceipt(b"fake-bytes")
-
-    assert result is None
+# --- litellm path specifics ---
 
 
-def test_scan_receipt_raises_on_provider_failure(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+def test_scan_receipt_raises_on_litellm_provider_failure(monkeypatch):
+    _use_litellm(monkeypatch)
     with (
         patch(
             "app.service.receipt_scanning.completion",
@@ -145,10 +213,8 @@ def test_scan_receipt_raises_on_provider_failure(monkeypatch):
         receipt_scanning.scanReceipt(b"fake-bytes")
 
 
-def test_scan_receipt_returns_none_for_unparsable_response(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+def test_scan_receipt_returns_none_for_unparsable_litellm_response(monkeypatch):
+    _use_litellm(monkeypatch)
     mock = MagicMock()
     mock.choices = [MagicMock(message=MagicMock(content="not json"))]
     with patch("app.service.receipt_scanning.completion", return_value=mock):
@@ -157,27 +223,84 @@ def test_scan_receipt_returns_none_for_unparsable_response(monkeypatch):
     assert result is None
 
 
-def test_scan_receipt_passes_mistral_api_key_explicitly(monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+def test_scan_receipt_passes_mistral_api_key_explicitly_for_mistral_models(
+    monkeypatch,
+):
+    _use_litellm(monkeypatch, model="mistral/pixtral-large-latest")
     monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", "test-mistral-key")
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(_annotation()),
+        return_value=_mock_completion_response(_annotation()),
     ) as mocked_completion:
         receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert mocked_completion.call_args.kwargs["api_key"] == "test-mistral-key"
 
 
-def test_scan_receipt_does_not_pass_mistral_key_for_other_providers(monkeypatch):
-    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", "gpt-4o")
+def test_scan_receipt_does_not_pass_mistral_key_for_other_litellm_providers(
+    monkeypatch,
+):
+    _use_litellm(monkeypatch, model="gpt-4o")
     monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", "test-mistral-key")
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_response(_annotation()),
+        return_value=_mock_completion_response(_annotation()),
     ) as mocked_completion:
         receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert mocked_completion.call_args.kwargs["api_key"] is None
+
+
+# --- Mistral dedicated OCR endpoint path specifics ---
+
+
+def test_scan_receipt_via_mistral_ocr_endpoint(monkeypatch):
+    _use_mistral_ocr(monkeypatch)
+    with patch(
+        "requests.post", return_value=_mock_ocr_response(_annotation())
+    ) as mocked_post:
+        result = receipt_scanning.scanReceipt(b"fake-bytes")
+
+    assert result is not None
+    assert result["store_name"] == "Test Store"
+    assert result["date"] == _epoch_ms(2024, 3, 5, 14, 32, 0)
+    mocked_post.assert_called_once()
+    called_url = mocked_post.call_args.args[0]
+    assert called_url == receipt_scanning.MISTRAL_OCR_URL
+    assert (
+        mocked_post.call_args.kwargs["headers"]["Authorization"] == "Bearer test-key"
+    )
+
+
+def test_scan_receipt_raises_on_mistral_ocr_request_exception(monkeypatch):
+    import requests
+
+    _use_mistral_ocr(monkeypatch)
+    with (
+        patch("requests.post", side_effect=requests.RequestException("timeout")),
+        pytest.raises(receipt_scanning.ReceiptScanServiceError),
+    ):
+        receipt_scanning.scanReceipt(b"fake-bytes")
+
+
+def test_scan_receipt_raises_on_mistral_ocr_non_200(monkeypatch):
+    _use_mistral_ocr(monkeypatch)
+    mock = MagicMock()
+    mock.status_code = 503
+    mock.text = "upstream unavailable"
+    with (
+        patch("requests.post", return_value=mock),
+        pytest.raises(receipt_scanning.ReceiptScanServiceError),
+    ):
+        receipt_scanning.scanReceipt(b"fake-bytes")
+
+
+def test_scan_receipt_returns_none_for_unparsable_mistral_ocr_response(monkeypatch):
+    _use_mistral_ocr(monkeypatch)
+    mock = MagicMock()
+    mock.status_code = 200
+    mock.json.return_value = {"document_annotation": "not valid json"}
+    with patch("requests.post", return_value=mock):
+        result = receipt_scanning.scanReceipt(b"fake-bytes")
+
+    assert result is None

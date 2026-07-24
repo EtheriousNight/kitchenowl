@@ -6,7 +6,7 @@ from app.controller.upload.upload_controller import save_image_file
 from app.errors import InvalidUsage
 from app.helpers import authorize_household
 from app.service import receipt_scanning
-from app.service.receipt_scanning import VISION_LLM_MODEL, ReceiptScanServiceError
+from app.service.receipt_scanning import ReceiptScanServiceError
 from app.util.filename_validator import allowed_file
 
 expenseScanHousehold = Blueprint("expense_scan", __name__)
@@ -16,7 +16,7 @@ expenseScanHousehold = Blueprint("expense_scan", __name__)
 @jwt_required()
 @authorize_household()
 def scanReceipt(household_id):
-    if not VISION_LLM_MODEL:
+    if not receipt_scanning.is_configured():
         return jsonify({"msg": "Receipt scanning is not configured"}), 503
 
     if "file" not in request.files:

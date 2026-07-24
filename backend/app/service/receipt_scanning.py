@@ -4,15 +4,27 @@ import os
 from datetime import datetime, timezone
 from typing import Any, cast
 
+import requests
 from litellm import completion
 
 from app import app
 from app.config import MISTRAL_API_KEY
 
-# Mirrors ingredient_parsing.py's LLM_MODEL/LLM_API_URL: any litellm-supported
-# vision-capable model works (mistral/pixtral-*, gpt-4o, openrouter/*, ...).
-# Kept as a separate var from LLM_MODEL since the ingredient-parsing model
-# doesn't need to support images and the two are configured independently.
+MISTRAL_OCR_URL = "https://api.mistral.ai/v1/ocr"
+
+# Optional explicit override - "mistral" or "litellm". If unset, the provider
+# is auto-detected: MISTRAL_API_KEY present -> dedicated Mistral OCR endpoint
+# (the original, most accurate path, purpose-built for documents/receipts);
+# otherwise VISION_LLM_MODEL -> generic vision-chat OCR via litellm, which
+# supports any provider (OpenAI, OpenRouter, Ollama, and Mistral too via
+# model="mistral/...") but generally reads receipts less reliably than
+# Mistral's dedicated OCR model. The explicit override exists for the case
+# where both env vars happen to be set and the admin wants a specific one.
+OCR_PROVIDER = os.getenv("OCR_PROVIDER")
+
+# Mirrors ingredient_parsing.py's LLM_MODEL/LLM_API_URL. Kept as separate vars
+# from LLM_MODEL since the ingredient-parsing model doesn't need to support
+# images and the two are configured independently.
 VISION_LLM_MODEL = os.getenv("VISION_LLM_MODEL")
 VISION_LLM_API_URL = os.getenv("VISION_LLM_API_URL")
 
@@ -25,15 +37,17 @@ _PROMPT = (
 
 
 class ReceiptScanServiceError(Exception):
-    """Raised when the vision LLM provider itself is unreachable/erroring
-    (network failure, timeout, rate limit, non-2xx) - as opposed to
-    scanReceipt() returning None for a receipt whose content couldn't be
-    extracted. Callers should surface this as a 502/503, not the 422 used for
-    unreadable receipts."""
+    """Raised when the OCR provider itself is unreachable/erroring (network
+    failure, timeout, rate limit, non-2xx) - as opposed to scanReceipt()
+    returning None for a receipt whose content couldn't be extracted. Callers
+    should surface this as a 502/503, not the 422 used for unreadable
+    receipts."""
 
 
-# Structured-output schema passed as `response_format` to the vision LLM
-# (OpenAI-compatible `json_schema` contract, supported across providers).
+# Structured-output schema requested from whichever provider is active - both
+# Mistral's dedicated OCR endpoint (`document_annotation_format`) and the
+# litellm vision-chat path (`response_format`) accept the same OpenAI-style
+# json_schema contract, so the annotation shape below is identical either way.
 JSON_SCHEMA = {
     "name": "response_schema",
     "schema": {
@@ -135,6 +149,23 @@ _DATE_FORMATS = (
 )
 
 
+def _active_provider() -> str | None:
+    """Resolves which OCR provider to use, or None if nothing usable is
+    configured. See OCR_PROVIDER above for the selection/auto-detect rules."""
+    provider = OCR_PROVIDER or (
+        "mistral" if MISTRAL_API_KEY else ("litellm" if VISION_LLM_MODEL else None)
+    )
+    if provider == "mistral" and not MISTRAL_API_KEY:
+        return None
+    if provider == "litellm" and not VISION_LLM_MODEL:
+        return None
+    return provider
+
+
+def is_configured() -> bool:
+    return _active_provider() is not None
+
+
 def _parse_float(value: Any) -> float | None:
     if value is None:
         return None
@@ -196,26 +227,68 @@ def _mapItem(raw: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
-def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
-    """
-    Sends the given image bytes to a configurable vision LLM (any provider
-    litellm supports, e.g. Mistral, OpenAI, OpenRouter, Ollama - see
-    VISION_LLM_MODEL) and maps the structured response into the item contract
-    used by expense creation.
+def _scan_with_mistral_ocr(image_bytes: bytes) -> dict[str, Any] | None:
+    """Sends the image to Mistral's dedicated OCR endpoint (mistral-ocr-latest),
+    which is purpose-built for documents/receipts and generally reads small
+    print more reliably than a generic vision-chat model."""
+    base64_image = base64.b64encode(image_bytes).decode("utf-8")
 
-    Returns None when the receipt itself couldn't be read (missing/malformed
-    data). Raises ReceiptScanServiceError when the provider is unreachable or
-    erroring (network failure, timeout, rate limit, non-2xx response) - the
-    two are surfaced as different HTTP status codes by the caller.
-    """
-    if not VISION_LLM_MODEL:
+    body = {
+        "document": {
+            "type": "image_url",
+            "image_url": f"data:image/jpeg;base64,{base64_image}",
+        },
+        "model": "mistral-ocr-latest",
+        "include_image_base64": False,
+        "document_annotation_format": {
+            "type": "json_schema",
+            "json_schema": JSON_SCHEMA,
+        },
+    }
+
+    try:
+        res = requests.post(
+            MISTRAL_OCR_URL,
+            headers={
+                "Authorization": f"Bearer {MISTRAL_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+            timeout=30,
+        )
+    except requests.RequestException as e:
+        app.logger.warning(f"Mistral OCR request failed: {e}")
+        raise ReceiptScanServiceError from e
+
+    if res.status_code != requests.codes.ok:
+        app.logger.warning(
+            f"Mistral OCR provider returned {res.status_code}: {res.text[:500]}"
+        )
+        raise ReceiptScanServiceError(f"OCR provider returned {res.status_code}")
+
+    try:
+        data = res.json()
+        annotation = data["document_annotation"]
+        if isinstance(annotation, str):
+            annotation = json.loads(annotation)
+        if not isinstance(annotation, dict):
+            app.logger.warning("Mistral OCR response had no usable annotation")
+            return None
+    except (ValueError, KeyError, TypeError) as e:
+        app.logger.warning(f"Failed to parse Mistral OCR response: {e}")
         return None
+    return cast(dict[str, Any], annotation)
 
+
+def _scan_with_litellm(image_bytes: bytes) -> dict[str, Any] | None:
+    """Sends the image to a configurable vision-capable chat model via litellm
+    - any provider litellm supports (OpenAI, OpenRouter, Ollama, and Mistral
+    too via model="mistral/...")."""
     base64_image = base64.b64encode(image_bytes).decode("utf-8")
 
     try:
         response = completion(
-            model=VISION_LLM_MODEL,
+            model=cast(str, VISION_LLM_MODEL),
             api_base=VISION_LLM_API_URL,
             # Only Mistral is routed with an explicit key here so the
             # existing MISTRAL_API_KEY(_FILE) config keeps working unchanged;
@@ -223,7 +296,7 @@ def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
             # (OPENAI_API_KEY, OPENROUTER_API_KEY, ...), same as
             # ingredient_parsing.py already does.
             api_key=MISTRAL_API_KEY
-            if VISION_LLM_MODEL.startswith("mistral/")
+            if cast(str, VISION_LLM_MODEL).startswith("mistral/")
             else None,
             response_format={"type": "json_schema", "json_schema": JSON_SCHEMA},
             messages=[
@@ -258,8 +331,10 @@ def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         app.logger.warning(f"Failed to parse receipt scanning LLM response: {e}")
         return None
-    annotation = cast(dict[str, Any], annotation)
+    return cast(dict[str, Any], annotation)
 
+
+def _build_result(annotation: dict[str, Any]) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     for raw_item in annotation.get("items") or []:
         if not isinstance(raw_item, dict):
@@ -291,3 +366,30 @@ def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
         "amount_mismatch": amount_mismatch,
         "raw_response": json.dumps(annotation, ensure_ascii=False, indent=2),
     }
+
+
+def scanReceipt(image_bytes: bytes) -> dict[str, Any] | None:
+    """
+    Extracts structured data from a photo of a receipt using whichever OCR
+    provider is configured (see OCR_PROVIDER/MISTRAL_API_KEY/VISION_LLM_MODEL
+    above), and maps it into the item contract used by expense creation.
+
+    Returns None when the receipt itself couldn't be read (missing/malformed
+    data), including when no provider is configured at all. Raises
+    ReceiptScanServiceError when the provider is unreachable or erroring
+    (network failure, timeout, rate limit, non-2xx response) - the two are
+    surfaced as different HTTP status codes by the caller.
+    """
+    provider = _active_provider()
+    if provider is None:
+        return None
+
+    annotation = (
+        _scan_with_mistral_ocr(image_bytes)
+        if provider == "mistral"
+        else _scan_with_litellm(image_bytes)
+    )
+    if annotation is None:
+        return None
+
+    return _build_result(annotation)
