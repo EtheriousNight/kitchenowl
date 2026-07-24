@@ -37,7 +37,7 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
 
   Future<void> _scanReceipt(
     BuildContext context,
-    Future<NamedByteArray?> Function() pickImage,
+    Future<NamedByteArray?> Function({VoidCallback? onImagePicked}) pickImage,
   ) async {
     if (_isScanning) return;
 
@@ -59,33 +59,59 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
 
   Future<void> _runScan(
     BuildContext context,
-    Future<NamedByteArray?> Function() pickImage,
+    Future<NamedByteArray?> Function({VoidCallback? onImagePicked}) pickImage,
   ) async {
     final household = BlocProvider.of<HouseholdCubit>(context).state.household;
 
-    final NamedByteArray? file = await pickImage();
-    if (file == null) return;
-    if (!context.mounted) return;
+    // Shared across the processing and scanning phases so the same dialog
+    // can update its message in place instead of closing and reopening.
+    final statusText = ValueNotifier<String>(
+      AppLocalizations.of(context)!.expenseItemScanProcessingImage,
+    );
+    bool dialogShown = false;
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => Center(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(AppLocalizations.of(context)!.expenseItemScanInProgress),
-              ],
+    final NamedByteArray? file = await pickImage(
+      onImagePicked: () {
+        if (!context.mounted) return;
+        dialogShown = true;
+        showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => Center(
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 16),
+                    ValueListenableBuilder<String>(
+                      valueListenable: statusText,
+                      builder: (context, value, _) => Text(value),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
+    if (!context.mounted) return;
+
+    if (file == null) {
+      if (dialogShown) {
+        Navigator.of(context, rootNavigator: true).pop();
+        showSnackbar(
+          context: context,
+          content: Text(AppLocalizations.of(context)!.expenseItemScanFailed),
+        );
+      }
+      return;
+    }
+
+    statusText.value = AppLocalizations.of(context)!.expenseItemScanInProgress;
 
     final (scan, statusCode) =
         await ApiService.getInstance().scanReceipt(household, file);
@@ -119,7 +145,9 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
             date: scan.date,
             storeAddress: scan.storeAddress,
             // Already persisted by the scan endpoint - reuse it instead of
-            // re-uploading the same bytes again.
+            // re-uploading the same bytes again. The backend renders PDF
+            // receipts down to a JPEG before persisting, so this is always a
+            // displayable image regardless of the original upload format.
             image: scan.photo,
             paidById: user?.id ?? household.member![0].id,
             paidFor: household.member!

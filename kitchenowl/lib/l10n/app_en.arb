@@ -597,6 +597,7 @@
   "expenseItemPrice": "Price",
   "expenseItemQuantity": "Quantity",
   "expenseItemScan": "Scan receipt",
+  "expenseItemScanProcessingImage": "Processing image…",
   "expenseItemScanInProgress": "Scanning receipt…",
   "expenseItemScanFailed": "Could not extract receipt data. Try again or enter it manually.",
   "expenseItemScanNotConfigured": "Receipt scanning is not configured on this server.",

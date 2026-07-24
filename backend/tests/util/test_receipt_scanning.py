@@ -267,9 +267,7 @@ def test_scan_receipt_via_mistral_ocr_endpoint(monkeypatch):
     mocked_post.assert_called_once()
     called_url = mocked_post.call_args.args[0]
     assert called_url == receipt_scanning.MISTRAL_OCR_URL
-    assert (
-        mocked_post.call_args.kwargs["headers"]["Authorization"] == "Bearer test-key"
-    )
+    assert mocked_post.call_args.kwargs["headers"]["Authorization"] == "Bearer test-key"
 
 
 def test_scan_receipt_raises_on_mistral_ocr_request_exception(monkeypatch):
@@ -304,3 +302,27 @@ def test_scan_receipt_returns_none_for_unparsable_mistral_ocr_response(monkeypat
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert result is None
+
+
+def test_scan_receipt_via_mistral_ocr_sends_image_url_for_photos(monkeypatch):
+    _use_mistral_ocr(monkeypatch)
+    with patch(
+        "requests.post", return_value=_mock_ocr_response(_annotation())
+    ) as mocked_post:
+        receipt_scanning.scanReceipt(b"\xff\xd8\xff-jpeg-bytes")
+
+    document = mocked_post.call_args.kwargs["json"]["document"]
+    assert document["type"] == "image_url"
+    assert document["image_url"].startswith("data:image/jpeg;base64,")
+
+
+def test_scan_receipt_via_mistral_ocr_sends_document_url_for_pdfs(monkeypatch):
+    _use_mistral_ocr(monkeypatch)
+    with patch(
+        "requests.post", return_value=_mock_ocr_response(_annotation())
+    ) as mocked_post:
+        receipt_scanning.scanReceipt(b"%PDF-1.7\n...")
+
+    document = mocked_post.call_args.kwargs["json"]["document"]
+    assert document["type"] == "document_url"
+    assert document["document_url"].startswith("data:application/pdf;base64,")

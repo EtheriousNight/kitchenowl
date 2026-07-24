@@ -9,6 +9,7 @@ from litellm import completion
 
 from app import app
 from app.config import MISTRAL_API_KEY
+from app.util.pdf_render import is_pdf
 
 MISTRAL_OCR_URL = "https://api.mistral.ai/v1/ocr"
 
@@ -231,13 +232,25 @@ def _scan_with_mistral_ocr(image_bytes: bytes) -> dict[str, Any] | None:
     """Sends the image to Mistral's dedicated OCR endpoint (mistral-ocr-latest),
     which is purpose-built for documents/receipts and generally reads small
     print more reliably than a generic vision-chat model."""
-    base64_image = base64.b64encode(image_bytes).decode("utf-8")
+    base64_data = base64.b64encode(image_bytes).decode("utf-8")
+
+    # The OCR endpoint accepts both scanned photos and native PDF receipts,
+    # but needs the right content type/mimetype for each - guessing "image"
+    # for a PDF (or vice versa) makes the provider reject the request.
+    document = (
+        {
+            "type": "document_url",
+            "document_url": f"data:application/pdf;base64,{base64_data}",
+        }
+        if is_pdf(image_bytes)
+        else {
+            "type": "image_url",
+            "image_url": f"data:image/jpeg;base64,{base64_data}",
+        }
+    )
 
     body = {
-        "document": {
-            "type": "image_url",
-            "image_url": f"data:image/jpeg;base64,{base64_image}",
-        },
+        "document": document,
         "model": "mistral-ocr-latest",
         "include_image_base64": False,
         "document_annotation_format": {

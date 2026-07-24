@@ -18,6 +18,22 @@ class ImageProcessingService {
   // image_picker already applies on mobile (maxWidth: 2048).
   static const int _maxGenericImageWidth = 2048;
 
+  // Receipts can also be uploaded as native PDFs (e.g. e-mailed invoices) -
+  // the OCR provider reads those directly, so they bypass the raster
+  // resize/JPEG re-encode pipeline entirely.
+  static const List<String> _receiptFileExtensions = [
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'pdf',
+  ];
+
+  static bool _isPdf(Uint8List bytes) =>
+      bytes.length >= 5 &&
+      String.fromCharCodes(bytes.sublist(0, 5)) == '%PDF-';
+
   // Decodes bytes and re-encodes as JPEG, downscaling first if the image is
   // wider than maxWidth.
   static Uint8List? _resizeAndEncodeJpg(Uint8List bytes, int maxWidth) {
@@ -43,12 +59,33 @@ class ImageProcessingService {
   static bool get isCameraScanSupported =>
       !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
-  static Future<NamedByteArray?> pickImageFromCamera() {
-    return _pickImageFromDocScanner();
+  /// Picks a receipt photo via the platform document scanner and processes
+  /// it for OCR. [onImagePicked] fires as soon as raw image bytes are
+  /// available, before the (potentially slow) resize/JPEG-encode step runs,
+  /// so callers can show a "processing" indicator that covers the whole
+  /// remaining pipeline instead of only appearing once it's already done.
+  static Future<NamedByteArray?> pickImageFromCamera({
+    VoidCallback? onImagePicked,
+  }) async {
+    final bytes = await _pickRawBytesFromDocScanner();
+    if (bytes == null) return null;
+    onImagePicked?.call();
+    return _processImage(bytes, 'receipt.jpg', _maxOcrWidth);
   }
 
-  static Future<NamedByteArray?> pickImageFromFile() {
-    return pickAndProcessFile(filename: 'receipt.jpg', maxWidth: _maxOcrWidth);
+  static Future<NamedByteArray?> pickImageFromFile({
+    VoidCallback? onImagePicked,
+  }) async {
+    final raw = await _pickRawFile(
+      type: FileType.custom,
+      allowedExtensions: _receiptFileExtensions,
+    );
+    if (raw == null) return null;
+    onImagePicked?.call();
+    if (_isPdf(raw.bytes)) {
+      return NamedByteArray('receipt.pdf', raw.bytes);
+    }
+    return _processImage(raw.bytes, 'receipt.jpg', _maxOcrWidth);
   }
 
   /// Picks an image via the system file picker and downscales it if it
@@ -59,19 +96,36 @@ class ImageProcessingService {
     String? filename,
     int maxWidth = _maxGenericImageWidth,
   }) async {
+    final raw = await _pickRawFile();
+    if (raw == null) return null;
+    return _processImage(raw.bytes, filename ?? raw.name, maxWidth);
+  }
+
+  static NamedByteArray? _processImage(
+    Uint8List bytes,
+    String filename,
+    int maxWidth,
+  ) {
+    final processed = _resizeAndEncodeJpg(bytes, maxWidth);
+    if (processed == null) return null;
+    return NamedByteArray(filename, processed);
+  }
+
+  static Future<({Uint8List bytes, String name})?> _pickRawFile({
+    FileType type = FileType.image,
+    List<String>? allowedExtensions,
+  }) async {
     try {
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.image,
+        type: type,
+        allowedExtensions: allowedExtensions,
         withData: true,
       );
       final file = result?.files.first;
       final bytes = file?.bytes;
-      if (bytes == null) return null;
+      if (bytes == null || file == null) return null;
 
-      final processed = _resizeAndEncodeJpg(bytes, maxWidth);
-      if (processed == null) return null;
-
-      return NamedByteArray(filename ?? file!.name, processed);
+      return (bytes: bytes, name: file.name);
     } catch (e) {
       if (kDebugMode) {
         debugPrint('File picker failed or returned no result: $e');
@@ -80,7 +134,7 @@ class ImageProcessingService {
     }
   }
 
-  static Future<NamedByteArray?> _pickImageFromDocScanner() async {
+  static Future<Uint8List?> _pickRawBytesFromDocScanner() async {
     try {
       final scanned = await FlutterDocScanner().getScannedDocumentAsImages(page: 1);
 
@@ -110,13 +164,10 @@ class ImageProcessingService {
         final file = File(localPath);
         if (await file.exists()) {
           try {
-            final bytes = await file.readAsBytes();
-            final processed = _resizeAndEncodeJpg(bytes, _maxOcrWidth);
-            if (processed == null) return null;
-            return NamedByteArray('receipt.jpg', processed);
+            return await file.readAsBytes();
           } catch (e) {
             if (kDebugMode) {
-              debugPrint('Failed to read/process local image file: $e');
+              debugPrint('Failed to read local image file: $e');
             }
             return null;
           }
@@ -133,9 +184,7 @@ class ImageProcessingService {
         try {
           final response = await http.get(Uri.parse(imageUriStr));
           if (response.statusCode == 200) {
-            final processed = _resizeAndEncodeJpg(response.bodyBytes, _maxOcrWidth);
-            if (processed == null) return null;
-            return NamedByteArray('receipt.jpg', processed);
+            return response.bodyBytes;
           } else {
             if (kDebugMode) {
               debugPrint('HTTP request failed with status ${response.statusCode} for $imageUriStr');
@@ -144,7 +193,7 @@ class ImageProcessingService {
           }
         } catch (e) {
           if (kDebugMode) {
-            debugPrint('Failed to fetch/process image from network: $e');
+            debugPrint('Failed to fetch image from network: $e');
           }
           return null;
         }

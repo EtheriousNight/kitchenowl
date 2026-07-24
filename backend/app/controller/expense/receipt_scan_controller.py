@@ -8,6 +8,7 @@ from app.helpers import authorize_household
 from app.service import receipt_scanning
 from app.service.receipt_scanning import ReceiptScanServiceError
 from app.util.filename_validator import allowed_file
+from app.util.pdf_render import is_pdf, render_pdf_pages_to_image
 
 expenseScanHousehold = Blueprint("expense_scan", __name__)
 
@@ -39,9 +40,19 @@ def scanReceipt(household_id):
         return jsonify({"msg": "Could not extract receipt data"}), 422
 
     # Best-effort: reuse the already-uploaded receipt photo as the new
-    # expense's image instead of requiring the user to upload it again.
+    # expense's image instead of requiring the user to upload it again. PDFs
+    # aren't previewable by the app, so render them (all pages stacked into
+    # one image) to a JPEG first - OCR above still ran on the original PDF.
+    photo_bytes = image_bytes
+    photo_filename = file.filename
+    if is_pdf(image_bytes):
+        rendered = render_pdf_pages_to_image(image_bytes)
+        if rendered is not None:
+            photo_bytes = rendered
+            photo_filename = "receipt.jpg"
+
     try:
-        saved_file = save_image_file(image_bytes, file.filename, current_user.id)
+        saved_file = save_image_file(photo_bytes, photo_filename, current_user.id)
         result["photo"] = saved_file.filename
     except Exception as e:
         app.logger.warning(f"Failed to persist scanned receipt photo: {e}")

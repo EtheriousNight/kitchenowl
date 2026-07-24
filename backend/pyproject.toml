@@ -43,6 +43,7 @@ dependencies = [
     "psycopg2-binary>=2.9.10",
     "uWSGI>=2.0.28",
     "uwsgi-tools>=1.1.1",
+    "pymupdf>=1.28.0",
 ]
 
 [dependency-groups]
