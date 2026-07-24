@@ -70,7 +70,21 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) => const Center(child: CircularProgressIndicator()),
+      builder: (context) => Center(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Text(AppLocalizations.of(context)!.expenseItemScanInProgress),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
 
     final (scan, statusCode) =
