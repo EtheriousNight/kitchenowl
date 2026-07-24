@@ -6,6 +6,8 @@ In the app this shows up as two extra buttons next to the regular "add expense" 
 
 This feature is disabled by default and requires configuring one of two OCR providers below. Since the receipt photo is sent to the configured provider for processing, only enable this if you're comfortable sharing that data with them.
 
+It's a server-wide setting (not something households can individually turn on or off), and every scan performed by any user makes one request to the configured provider, which may incur cost depending on their pricing.
+
 ## Choosing a provider
 
 There are two independent ways to run OCR, controlled by which environment variables you set:
