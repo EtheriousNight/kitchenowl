@@ -102,9 +102,11 @@ def parseLLM(
     systemMessage = """
 You are a tool that returns only JSON in the form of [{"name": name, "description": description}, ...]. Split every string from the list into these two properties. You receive recipe ingredients and fill the name field with the singular name of the ingredient and everything else is the description. Translate the response into the specified language.
 
+The name is the plain ingredient as it would be stocked in a kitchen. Words that only describe this particular ingredient (colour, variety, preparation, "vegan", "fresh", ...) belong in the description, not in the name. The description always starts with the amount, followed by those describing words.
+
 For example in English:
-Given: ["300g of Rice", "2 Chocolates"] you return only:
-[{"name": "Rice", "description": "300g"}, {"name": "Chocolate", "description": "2"}]
+Given: ["300g of Rice", "2 Chocolates", "1 red bell pepper", "2 vegan patties"] you return only:
+[{"name": "Rice", "description": "300g"}, {"name": "Chocolate", "description": "2"}, {"name": "Bell pepper", "description": "1 red"}, {"name": "Patty", "description": "2 vegan"}]
 
 Return only JSON and nothing else.
 """ + (

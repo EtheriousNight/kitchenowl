@@ -79,6 +79,37 @@ def test_scan_recipe_photos_returns_none_when_name_missing(monkeypatch):
         assert recipe_ocr.scan_recipe_photos([b"photo-bytes"]) is None
 
 
+def test_translate_returns_translation(monkeypatch):
+    _use_llm(monkeypatch)
+    with patch.object(
+        recipe_ocr,
+        "completion",
+        return_value=_mock_completion(json.dumps({"text": "Pfannkuchen"})),
+    ) as mocked_completion:
+        assert recipe_ocr.translate("Pancakes", "de") == "Pfannkuchen"
+
+    systemMessage = mocked_completion.call_args.kwargs["messages"][0]["content"]
+    assert "Deutsch" in systemMessage
+
+
+def test_translate_skips_unknown_language_and_empty_text(monkeypatch):
+    _use_llm(monkeypatch)
+    with patch.object(recipe_ocr, "completion") as mocked_completion:
+        assert recipe_ocr.translate("Pancakes", None) is None
+        assert recipe_ocr.translate("Pancakes", "not-a-language") is None
+        assert recipe_ocr.translate("   ", "de") is None
+
+    mocked_completion.assert_not_called()
+
+
+def test_translate_returns_none_on_failure(monkeypatch):
+    _use_llm(monkeypatch)
+    with patch.object(
+        recipe_ocr, "completion", return_value=_mock_completion("not json")
+    ):
+        assert recipe_ocr.translate("Pancakes", "de") is None
+
+
 def test_merge_ingredient_amounts_into_description_success(monkeypatch):
     _use_llm(monkeypatch)
     with patch.object(

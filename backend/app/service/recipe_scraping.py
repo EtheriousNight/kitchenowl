@@ -28,7 +28,7 @@ request_manager = Manager(
 
 
 def scrapePublic(
-    url: str, html: str, household: Household, auto_merge_description: bool = True
+    url: str, html: str, household: Household, refine_with_ai: bool = True
 ) -> dict[str, Any] | None:
     try:
         scraper = scrape_html(html, url, supported_only=False)
@@ -114,7 +114,17 @@ def scrapePublic(
     parsedIngredients = parseIngredients(scraper.ingredients(), household.language)
     items = match_items_for_household(household, parsedIngredients)
 
-    if auto_merge_description and recipe_ocr.is_configured():
+    if refine_with_ai and recipe_ocr.is_configured():
+        try:
+            translated = recipe_ocr.translate(recipe.name, household.language)
+            if translated:
+                recipe.name = translated.strip()[:128]
+        except Exception as e:
+            # best-effort - keep the scraped title on failure
+            print(
+                f"Recipe scraping: translating the title failed ({e}), "
+                "keeping the scraped title"
+            )
         try:
             merged = recipe_ocr.merge_ingredient_amounts_into_description(
                 recipe.description,
@@ -196,12 +206,13 @@ def scrapeKitchenOwl(
 
 
 def scrape(
-    url: str, household: Household, auto_merge_description: bool = True
+    url: str, household: Household, refine_with_ai: bool = True
 ) -> dict[str, Any] | None:
-    """Scrapes a recipe from a URL. `auto_merge_description` controls whether
-    ingredient amounts are woven into the instructions by AI right away -
-    callers that only need the ingredients, or that merge themselves, should
-    pass False to save that LLM call.
+    """Scrapes a recipe from a URL. `refine_with_ai` controls whether the title
+    is translated into the household's language and ingredient amounts are
+    woven into the instructions by AI right away - callers that only need the
+    ingredients, or that refine themselves, should pass False to save those
+    LLM calls.
     """
     localMatch = re.match(
         r"(kitchenowl:\/\/|"
@@ -234,4 +245,4 @@ def scrape(
             url, kitchenowlMatch.group(1) + "/api", int(kitchenowlMatch.group(3))
         )
 
-    return scrapePublic(url, res.text, household, auto_merge_description)
+    return scrapePublic(url, res.text, household, refine_with_ai)

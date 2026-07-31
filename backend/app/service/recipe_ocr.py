@@ -53,6 +53,20 @@ _RECIPE_SCAN_RESPONSE_FORMAT = {
     },
 }
 
+_TRANSLATION_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "translation",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+    },
+}
+
 _MERGE_DESCRIPTION_RESPONSE_FORMAT = {
     "type": "json_schema",
     "json_schema": {
@@ -141,6 +155,47 @@ def scan_recipe_photos(
     ) or ""
 
     return result
+
+
+def translate(text: str, target_language: str | None) -> str | None:
+    """Translates a short piece of text (e.g. a scraped recipe title) into the
+    household's language so it matches the ingredients and instructions, which
+    are translated by the AI already. Returns None if the text is empty, the
+    language is unknown or the translation failed, so the caller can keep the
+    original.
+    """
+    if not text.strip() or target_language not in SUPPORTED_LANGUAGES:
+        return None
+
+    language = SUPPORTED_LANGUAGES[target_language]
+    systemMessage = (
+        "You are a tool that translates a recipe title into "
+        f"{language}. You receive JSON in the form of "
+        '{"text": str} and return only JSON in the form of {"text": str} '
+        f"with the translation. If the text already is {language}, return it "
+        "unchanged. Translate only - do not add, explain or reformat "
+        "anything. Return only JSON and nothing else."
+    )
+
+    messages = [
+        {"role": "system", "content": systemMessage},
+        {"role": "user", "content": json.dumps({"text": text})},
+    ]
+
+    def call(response_format: dict[str, Any] | None) -> str | None:
+        response = completion(
+            model=cast(str, LLM_MODEL),
+            api_base=LLM_API_URL,
+            messages=messages,
+            response_format=response_format,
+        )
+        result = parse_llm_json(response.choices[0].message.content)
+        translated = result.get("text") if isinstance(result, dict) else None
+        if not isinstance(translated, str) or not translated.strip():
+            return None
+        return translated.strip()
+
+    return call_with_schema_fallback("Translation", _TRANSLATION_RESPONSE_FORMAT, call)
 
 
 def merge_ingredient_amounts_into_description(

@@ -252,7 +252,7 @@ def refineRecipeDescription(id):
 
     # only the ingredient amounts are needed here - the merge is done below
     # against the recipe's own description, not the freshly scraped one
-    scraped = scrape(recipe.source, recipe.household, auto_merge_description=False)
+    scraped = scrape(recipe.source, recipe.household, refine_with_ai=False)
     if not scraped:
         return jsonify({"msg": "Could not read the recipe source"}), 422
 
