@@ -10,7 +10,7 @@ import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/pages/recipe_add_update_page.dart';
 import 'package:kitchenowl/styles/color_mapper.dart';
-import 'package:kitchenowl/widgets/string_item_match.dart';
+import 'package:kitchenowl/widgets/recipe_scrape_review_body.dart';
 
 class RecipeScraperPage extends StatefulWidget {
   final String url;
@@ -210,74 +210,27 @@ class _RecipeScraperPageState extends State<RecipeScraperPage> {
               );
             }
 
-            return Scaffold(
-              appBar: AppBar(
-                title: Text(state.recipe.name),
-              ),
-              body: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints.expand(width: 1600),
-                  child: CustomScrollView(
-                    slivers: [
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        sliver: SliverToBoxAdapter(
-                          child: Wrap(
-                            children: state.items.entries.map(
-                              (entry) {
-                                return StringItemMatch(
-                                  household: widget.household,
-                                  string: entry.key,
-                                  item: entry.value,
-                                  itemSelected: (item) {
-                                    cubit.updateItem(entry.key, item);
-                                  },
-                                );
-                              },
-                            ).toList(),
-                          ),
-                        ),
-                      ),
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        sliver: SliverToBoxAdapter(
-                          child: ElevatedButton(
-                            onPressed: state.isValid()
-                                ? () async {
-                                    if (!cubit.hasValidRecipe()) return;
-                                    final res = await Navigator.of(context)
-                                        .push<UpdateEnum>(MaterialPageRoute(
-                                      builder: (context) => AddUpdateRecipePage(
-                                        household: widget.household,
-                                        recipe: cubit.getRecipe()!,
-                                        canSaveWithoutChanges: true,
-                                      ),
-                                    ));
-                                    if (res == UpdateEnum.updated) {
-                                      Navigator.of(context)
-                                          .pop(UpdateEnum.updated);
-                                    }
-                                  }
-                                : null,
-                            child: Text(
-                              AppLocalizations.of(context)!.next,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverToBoxAdapter(
-                        child: SizedBox(
-                          height: MediaQuery.paddingOf(context).bottom,
-                        ),
-                      ),
-                    ],
+            return RecipeScrapeReviewBody(
+              household: widget.household,
+              title: state.recipe.name,
+              items: state.items,
+              onItemSelected: cubit.updateItem,
+              isValid: state.isValid(),
+              onNext: () async {
+                if (!cubit.hasValidRecipe()) return;
+                final res = await Navigator.of(context).push<UpdateEnum>(
+                  MaterialPageRoute(
+                    builder: (context) => AddUpdateRecipePage(
+                      household: widget.household,
+                      recipe: cubit.getRecipe()!,
+                      canSaveWithoutChanges: true,
+                    ),
                   ),
-                ),
-              ),
+                );
+                if (res == UpdateEnum.updated && context.mounted) {
+                  Navigator.of(context).pop(UpdateEnum.updated);
+                }
+              },
             );
           },
         ),

@@ -1,3 +1,10 @@
+import io
+from unittest.mock import patch
+
+from app.models import File, RecipeSourceImage
+from app.service.delete_unused import deleteUnusedFiles
+
+
 def test_recipe_creation(
     user_client_with_household,
     household_id,
@@ -97,3 +104,203 @@ def test_recipe_deletion(user_client_with_household, recipe_with_items):
     # Verify deletion
     response = user_client_with_household.get(f"/api/recipe/{recipe_id}")
     assert response.status_code != 200  # Should not be found
+
+
+def test_refine_description_requires_ai_configured(
+    user_client_with_household, recipe_with_items
+):
+    with patch(
+        "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+        return_value=False,
+    ):
+        response = user_client_with_household.post(
+            f"/api/recipe/{recipe_with_items}/refine-description"
+        )
+    assert response.status_code == 503
+
+
+def test_refine_description_requires_external_source(
+    user_client_with_household, recipe_with_items
+):
+    with patch(
+        "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+        return_value=True,
+    ):
+        response = user_client_with_household.post(
+            f"/api/recipe/{recipe_with_items}/refine-description"
+        )
+    assert response.status_code == 400
+
+
+def test_refine_description_returns_preview_without_saving(
+    user_client_with_household, recipe_with_items
+):
+    recipe_id = recipe_with_items
+    user_client_with_household.post(
+        f"/api/recipe/{recipe_id}",
+        json={"source": "https://example.com/recipe"},
+    )
+
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.scrape",
+            return_value={"recipe": {}, "items": {"300g flour": None}},
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr"
+            ".merge_ingredient_amounts_into_description",
+            return_value="Mix 300g flour with milk.",
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/recipe/{recipe_id}/refine-description"
+        )
+    assert response.status_code == 200
+    assert response.get_json()["description"] == "Mix 300g flour with milk."
+
+    # Preview only - the recipe itself must remain untouched
+    response = user_client_with_household.get(f"/api/recipe/{recipe_id}")
+    assert response.get_json()["description"] != "Mix 300g flour with milk."
+
+
+def test_scan_recipe_photos_requires_ai_configured(
+    user_client_with_household, household_id
+):
+    with patch(
+        "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+        return_value=False,
+    ):
+        response = user_client_with_household.post(
+            f"/api/household/{household_id}/recipe/scan-photos",
+            data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+            content_type="multipart/form-data",
+        )
+    assert response.status_code == 503
+
+
+def test_scan_recipe_photos_returns_422_when_unreadable(
+    user_client_with_household, household_id
+):
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.scan_recipe_photos",
+            return_value=None,
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/household/{household_id}/recipe/scan-photos",
+            data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+            content_type="multipart/form-data",
+        )
+    assert response.status_code == 422
+
+
+def test_scan_recipe_photos_creates_draft_with_source_images(
+    user_client_with_household, household_id
+):
+    scanned = {
+        "name": "Pancakes",
+        "description": "Mix 300g flour with milk.",
+        "ingredients": ["300g flour"],
+    }
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.scan_recipe_photos",
+            return_value=scanned,
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/household/{household_id}/recipe/scan-photos",
+            data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+            content_type="multipart/form-data",
+        )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["recipe"]["name"] == "Pancakes"
+    assert len(data["recipe"]["source_images"]) == 1
+    assert "300g flour" in data["items"]
+
+    # The photo, once saved as a recipe's source_images, becomes retrievable
+    filename = data["recipe"]["source_images"][0]
+    response = user_client_with_household.get(f"/api/upload/{filename}")
+    assert response.status_code == 200
+
+
+def _upload_file(client) -> str:
+    response = client.post(
+        "/api/upload",
+        data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    return response.get_json()["filename"]
+
+
+def test_add_recipe_attaches_source_images(user_client_with_household, household_id):
+    filename = _upload_file(user_client_with_household)
+
+    response = user_client_with_household.post(
+        f"/api/household/{household_id}/recipe",
+        json={
+            "name": "Scanned pancakes",
+            "description": "1. Mix 300g flour with milk.",
+            "source_images": [filename],
+        },
+    )
+    assert response.status_code == 200
+
+    recipe_id = response.get_json()["id"]
+    response = user_client_with_household.get(f"/api/recipe/{recipe_id}")
+    assert response.get_json()["source_images"] == [filename]
+
+
+def test_source_image_survives_cleanup_while_attached(
+    user_client_with_household, recipe_with_items
+):
+    recipe_id = recipe_with_items
+    filename = _upload_file(user_client_with_household)
+
+    response = user_client_with_household.post(
+        f"/api/recipe/{recipe_id}", json={"source_images": [filename]}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["source_images"] == [filename]
+
+    assert deleteUnusedFiles() == 0
+    assert File.find(filename) is not None
+
+    # Removing it from source_images makes it eligible for cleanup again
+    user_client_with_household.post(
+        f"/api/recipe/{recipe_id}", json={"source_images": []}
+    )
+    assert deleteUnusedFiles() == 1
+    assert File.find(filename) is None
+
+
+def test_source_images_cascade_delete_with_recipe(
+    user_client_with_household, recipe_with_items
+):
+    recipe_id = recipe_with_items
+    filename = _upload_file(user_client_with_household)
+    user_client_with_household.post(
+        f"/api/recipe/{recipe_id}", json={"source_images": [filename]}
+    )
+
+    response = user_client_with_household.delete(f"/api/recipe/{recipe_id}")
+    assert response.status_code == 200
+
+    assert RecipeSourceImage.find_by_ids(recipe_id, filename) is None
+    # The underlying file itself is left for the usual cleanup job to collect
+    assert File.find(filename) is not None

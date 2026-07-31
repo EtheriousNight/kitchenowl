@@ -246,6 +246,30 @@ class ApiService {
         },
       );
 
+  Future<http.Response> postMultipleBytes(
+    String url,
+    List<NamedByteArray> arrays, {
+    Duration? timeout,
+  }) =>
+      _handleRequest(
+        timeout: timeout ?? _TIMEOUT_FILE_UPLOAD,
+        () async {
+          final request =
+              http.MultipartRequest('POST', Uri.parse(baseUrl + url));
+          request.headers.addAll(headers);
+          for (final array in arrays) {
+            request.files.add(http.MultipartFile(
+              'file',
+              Stream.fromIterable([array.bytes]),
+              array.bytes.lengthInBytes,
+              filename: array.filename,
+            ));
+          }
+
+          return http.Response.fromStream(await _client.send(request));
+        },
+      );
+
   Future<http.Response> put(
     String url,
     dynamic body, {

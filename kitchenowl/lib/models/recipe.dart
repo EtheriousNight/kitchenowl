@@ -20,6 +20,7 @@ class Recipe extends Model {
   final String source;
   final String? image;
   final String? imageHash;
+  final List<String> sourceImages;
   final List<RecipeItem> items;
   final Set<Tag> tags;
   final RecipeVisibility visibility;
@@ -41,6 +42,7 @@ class Recipe extends Model {
     this.source = '',
     this.image,
     this.imageHash,
+    this.sourceImages = const [],
     this.items = const [],
     this.tags = const {},
     this.plannedCookingDates = const {},
@@ -87,6 +89,9 @@ class Recipe extends Model {
       source: map['source'] ?? '',
       image: map['photo'],
       imageHash: map['photo_hash'],
+      sourceImages: map.containsKey('source_images')
+          ? List<String>.from(map['source_images'])
+          : const [],
       visibility: RecipeVisibility.values[map['visibility'] ?? 0],
       householdId: map['household_id'],
       items: items,
@@ -109,6 +114,7 @@ class Recipe extends Model {
     int? yields,
     String? source,
     String? image,
+    List<String>? sourceImages,
     RecipeVisibility? visibility,
     List<RecipeItem>? items,
     Set<Tag>? tags,
@@ -130,6 +136,7 @@ class Recipe extends Model {
         curated: curated ?? this.curated,
         imageHash: imageHash,
         image: image ?? this.image,
+        sourceImages: sourceImages ?? this.sourceImages,
         tags: tags ?? this.tags,
         plannedCookingDates: plannedCookingDates ?? this.plannedCookingDates,
         visibility: visibility ?? this.visibility,
@@ -160,6 +167,7 @@ class Recipe extends Model {
         source,
         image,
         imageHash,
+        sourceImages,
         tags,
         items,
         plannedCookingDates,
@@ -180,6 +188,7 @@ class Recipe extends Model {
         "source": source,
         "visibility": visibility.index,
         if (image != null) "photo": image,
+        "source_images": sourceImages,
         "items": items.map((e) => e.toJson()).toList(),
         "tags": tags.map((e) => e.toString()).toList(),
         "server_curated": curated,

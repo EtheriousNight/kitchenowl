@@ -22,6 +22,7 @@ class AddRecipe(Schema):
     visibility = fields.Integer(validate=lambda a: a >= 0)
     items = fields.List(fields.Nested(RecipeItem()))
     tags = fields.List(fields.String())
+    source_images = fields.List(fields.String())
 
 
 class UpdateRecipe(Schema):
@@ -45,6 +46,7 @@ class UpdateRecipe(Schema):
     visibility = fields.Integer(validate=lambda a: a >= 0)
     items = fields.List(fields.Nested(RecipeItem()))
     tags = fields.List(fields.String())
+    source_images = fields.List(fields.String())
 
 
 class SearchByNameRequest(Schema):

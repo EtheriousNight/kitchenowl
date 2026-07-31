@@ -86,3 +86,44 @@ Future<NamedByteArray?> selectFile({
 
   return null;
 }
+
+/// Takes a single photo with the device camera, e.g. for repeatedly adding
+/// photos of consecutive cookbook pages to a scan.
+Future<NamedByteArray?> selectFileFromCamera() async {
+  final XFile? result = await ImagePicker().pickImage(
+    source: ImageSource.camera,
+    imageQuality: 90,
+    maxHeight: 2048,
+    maxWidth: 2048,
+  );
+  if (result == null) return null;
+
+  return NamedByteArray(result.name, await result.readAsBytes());
+}
+
+/// Picks one or more images from the gallery/file system in one go.
+Future<List<NamedByteArray>> selectMultipleFilesFromGallery() async {
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    final List<XFile> results = await ImagePicker().pickMultiImage(
+      imageQuality: 90,
+      maxHeight: 2048,
+      maxWidth: 2048,
+    );
+
+    return Future.wait(
+      results.map((f) async => NamedByteArray(f.name, await f.readAsBytes())),
+    );
+  }
+
+  final FilePickerResult? result = await FilePicker.platform.pickFiles(
+    type: FileType.image,
+    withData: true,
+    allowMultiple: true,
+  );
+  if (result == null) return [];
+
+  return result.files
+      .where((f) => f.name.isNotEmpty && f.bytes != null)
+      .map((f) => NamedByteArray(f.name, f.bytes!))
+      .toList();
+}

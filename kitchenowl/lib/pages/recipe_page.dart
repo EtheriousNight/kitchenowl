@@ -14,6 +14,7 @@ import 'package:kitchenowl/models/shoppinglist.dart';
 import 'package:kitchenowl/pages/recipe_add_update_page.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/pages/recipe_cooking_page.dart';
+import 'package:kitchenowl/pages/recipe_source_images_page.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
 import 'package:kitchenowl/services/storage/storage.dart';
 import 'package:kitchenowl/widgets/recipe_markdown_body.dart';
@@ -542,31 +543,75 @@ class _RecipePageState extends State<RecipePage> {
                         if (!App.isOffline && state.isOwningHousehold)
                           Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: LoadingIconButton(
-                              tooltip: AppLocalizations.of(context)!.recipeEdit,
-                              variant: state.recipe.image == null ||
-                                      state.recipe.image!.isEmpty ||
-                                      isCollapsed
-                                  ? LoadingIconButtonVariant.standard
-                                  : LoadingIconButtonVariant.filledTonal,
-                              onPressed: () async {
-                                final res = await Navigator.of(context)
-                                    .push<UpdateEnum>(MaterialPageRoute(
-                                  builder: (context) => AddUpdateRecipePage(
-                                    household: state.household!,
-                                    recipe: state.recipe,
+                            child: MenuAnchor(
+                              menuChildren: [
+                                MenuItemButton(
+                                  child: Text(
+                                    AppLocalizations.of(context)!.recipeEdit,
                                   ),
-                                ));
-                                if (res == UpdateEnum.updated) {
-                                  cubit.setUpdateState(UpdateEnum.updated);
-                                  await cubit.refresh();
-                                }
-                                if (res == UpdateEnum.deleted) {
-                                  if (!mounted) return;
-                                  Navigator.of(context).pop(UpdateEnum.deleted);
-                                }
-                              },
-                              icon: const Icon(Icons.edit),
+                                  leadingIcon: const Icon(Icons.edit_rounded),
+                                  onPressed: () async {
+                                    final res = await Navigator.of(context)
+                                        .push<UpdateEnum>(MaterialPageRoute(
+                                      builder: (context) => AddUpdateRecipePage(
+                                        household: state.household!,
+                                        recipe: state.recipe,
+                                      ),
+                                    ));
+                                    if (res == UpdateEnum.updated) {
+                                      cubit.setUpdateState(UpdateEnum.updated);
+                                      await cubit.refresh();
+                                    }
+                                    if (res == UpdateEnum.deleted) {
+                                      if (!mounted) return;
+                                      Navigator.of(context)
+                                          .pop(UpdateEnum.deleted);
+                                    }
+                                  },
+                                ),
+                                if (state.recipe.sourceImages.isNotEmpty)
+                                  MenuItemButton(
+                                    child: Text(
+                                      AppLocalizations.of(context)!
+                                          .recipeSourceImages,
+                                    ),
+                                    leadingIcon: const Icon(
+                                      Icons.document_scanner_rounded,
+                                    ),
+                                    onPressed: () async {
+                                      await Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (context) =>
+                                              RecipeSourceImagesPage(
+                                            recipe: state.recipe,
+                                          ),
+                                        ),
+                                      );
+                                      // photos may have been deleted there
+                                      await cubit.refresh();
+                                    },
+                                  ),
+                              ],
+                              builder: (context, controller, child) => Padding(
+                                padding: EdgeInsets.zero,
+                                child: LoadingIconButton(
+                                  tooltip: AppLocalizations.of(context)!
+                                      .recipeEdit,
+                                  variant: state.recipe.image == null ||
+                                          state.recipe.image!.isEmpty ||
+                                          isCollapsed
+                                      ? LoadingIconButtonVariant.standard
+                                      : LoadingIconButtonVariant.filledTonal,
+                                  onPressed: () async {
+                                    if (controller.isOpen) {
+                                      controller.close();
+                                    } else {
+                                      controller.open();
+                                    }
+                                  },
+                                  icon: const Icon(Icons.edit),
+                                ),
+                              ),
                             ),
                           ),
                         if (!state.isOwningHousehold && !App.isOffline)

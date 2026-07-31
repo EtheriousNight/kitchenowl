@@ -7,6 +7,7 @@ from app.config import (
     OPEN_REGISTRATION,
     EMAIL_MANDATORY,
     DISABLE_USERNAME_PASSWORD_LOGIN,
+    LLM_MODEL,
 )
 from app.config import SUPPORTED_LANGUAGES, oidc_clients
 
@@ -31,6 +32,8 @@ def get_health():
         info["email_mandatory"] = True
     if DISABLE_USERNAME_PASSWORD_LOGIN:
         info["disable_username_password_login"] = True
+    if LLM_MODEL:
+        info["ai_enabled"] = True
     return jsonify(info)
 
 

@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kitchenowl/app.dart';
 import 'package:kitchenowl/cubits/auth_cubit.dart';
 import 'package:kitchenowl/cubits/household_cubit.dart';
 import 'package:kitchenowl/cubits/recipe_add_update_cubit.dart';
+import 'package:kitchenowl/cubits/server_info_cubit.dart';
 import 'package:kitchenowl/enums/update_enum.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
@@ -588,6 +590,53 @@ class _AddUpdateRecipePageState extends State<AddUpdateRecipePage> {
                                         )
                                       : const SizedBox(height: 16),
                                 ),
+                                if (isUpdate &&
+                                    widget.recipe.source.startsWith('http') &&
+                                    App.serverInfo is ConnectedServerInfoState &&
+                                    (App.serverInfo as ConnectedServerInfoState)
+                                        .aiEnabled)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 8, 16, 16),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: LoadingElevatedButton(
+                                        onPressed: () async {
+                                          final refined =
+                                              await cubit.fetchRefinedDescription();
+                                          if (!context.mounted) return;
+                                          if (refined == null) {
+                                            showSnackbar(
+                                              context: context,
+                                              content: Text(
+                                                AppLocalizations.of(context)!
+                                                    .recipeRefineDescriptionFailed,
+                                              ),
+                                            );
+                                            return;
+                                          }
+                                          final confirmed =
+                                              await askForConfirmation(
+                                            context: context,
+                                            title: Text(
+                                              AppLocalizations.of(context)!
+                                                  .recipeRefineDescription,
+                                            ),
+                                            content: SingleChildScrollView(
+                                              child: Text(refined),
+                                            ),
+                                          );
+                                          if (confirmed) {
+                                            cubit.setDescription(refined);
+                                          }
+                                        },
+                                        child: Text(
+                                          AppLocalizations.of(context)!
+                                              .recipeRefineDescription,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                             Padding(

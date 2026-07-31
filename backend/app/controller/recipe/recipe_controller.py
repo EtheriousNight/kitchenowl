@@ -2,15 +2,20 @@ import re
 from sqlalchemy import desc, func
 from app.config import FRONT_URL
 from app.errors import NotFoundRequest
-from app.models import Household, RecipeItems, RecipeTags
-from flask import jsonify, Blueprint
+from app.models import Household, RecipeItems, RecipeTags, RecipeSourceImage
+from flask import jsonify, Blueprint, request
 from flask_jwt_extended import current_user, jwt_required
 from app import db
 from app.helpers import validate_args, authorize_household
 from app.models import Recipe, Item, Tag
 from app.models.recipe import RecipeVisibility
+from app.controller.upload.upload_controller import save_image_file
+from app.service import recipe_ocr
 from app.service.file_has_access_or_download import file_has_access_or_download
+from app.service.ingredient_parsing import match_items_for_household, parseIngredients
 from app.service.recipe_scraping import scrape
+from app.util.description_splitter import split
+from app.util.filename_validator import allowed_file
 from .schemas import (
     SearchByNameRequest,
     AddRecipe,
@@ -23,6 +28,24 @@ from .schemas import (
 
 recipe = Blueprint("recipe", __name__)
 recipeHousehold = Blueprint("recipe", __name__)
+
+
+def _sync_source_images(target: Recipe, filenames: list[str]):
+    existing = {e.filename: e for e in target.source_images}
+    for filename, con in existing.items():
+        if filename not in filenames:
+            con.delete()
+    for position, filename in enumerate(filenames):
+        if filename in existing:
+            existing[filename].position = position
+            existing[filename].save()
+            continue
+        resolved = file_has_access_or_download(filename)
+        if not resolved:
+            continue
+        con = RecipeSourceImage(filename=resolved, position=position)
+        con.recipe = target
+        con.save()
 
 
 @recipeHousehold.route("", methods=["GET"])
@@ -127,6 +150,8 @@ def addRecipe(args, household_id):
             con.tag = tag
             con.recipe = recipe
             con.save()
+    if "source_images" in args:
+        _sync_source_images(recipe, args["source_images"])
     return jsonify(recipe.obj_to_full_dict())
 
 
@@ -197,6 +222,8 @@ def updateRecipe(args, id):  # noqa: C901
                 con.tag = tag
                 con.recipe = recipe
                 con.save()
+    if "source_images" in args:
+        _sync_source_images(recipe, args["source_images"])
     return jsonify(recipe.obj_to_full_dict())
 
 
@@ -209,6 +236,44 @@ def deleteRecipeById(id):
     recipe.checkAuthorized()
     recipe.delete()
     return jsonify({"msg": "DONE"})
+
+
+@recipe.route("/<int:id>/refine-description", methods=["POST"])
+@jwt_required()
+def refineRecipeDescription(id):
+    recipe = Recipe.find_by_id(id)
+    if not recipe:
+        raise NotFoundRequest()
+    recipe.checkAuthorized()
+
+    if not recipe_ocr.is_configured():
+        return jsonify({"msg": "AI is not configured"}), 503
+    if not (recipe.source or "").startswith(("http://", "https://")):
+        return jsonify({"msg": "Recipe has no external source to refine from"}), 400
+
+    # only the ingredient amounts are needed here - the merge is done below
+    # against the recipe's own description, not the freshly scraped one
+    scraped = scrape(recipe.source, recipe.household, auto_merge_description=False)
+    if not scraped:
+        return jsonify({"msg": "Could not read the recipe source"}), 422
+
+    items: list[dict[str, str | None]] = []
+    for originalText, matched in scraped["items"].items():
+        if matched:
+            items.append(
+                {"name": matched["name"], "description": matched["description"]}
+            )
+        else:
+            name, description = split(originalText)
+            items.append({"name": name, "description": description})
+
+    newDescription = recipe_ocr.merge_ingredient_amounts_into_description(
+        recipe.description, items, recipe.household.language
+    )
+    if not newDescription:
+        return jsonify({"msg": "Could not refine the description"}), 422
+
+    return jsonify({"description": newDescription})
 
 
 @recipeHousehold.route("/search", methods=["GET"])
@@ -249,6 +314,61 @@ def scrapeRecipe(args, household_id):
     if res:
         return jsonify(res)
     return "Unsupported website", 400
+
+
+@recipeHousehold.route("/scan-photos", methods=["POST"])
+@jwt_required()
+@authorize_household()
+def scanRecipePhotos(household_id):
+    household = Household.find_by_id(household_id)
+    if not household:
+        raise NotFoundRequest()
+
+    if not recipe_ocr.is_configured():
+        return jsonify({"msg": "AI is not configured"}), 503
+
+    files = request.files.getlist("file")
+    if not files:
+        return jsonify({"msg": "missing files"}), 400
+    for file in files:
+        if not file.filename or not allowed_file(file.filename):
+            return jsonify({"msg": "invalid file"}), 400
+    images = [file.read() for file in files]
+
+    result = recipe_ocr.scan_recipe_photos(images, household.language)
+    if result is None:
+        return jsonify({"msg": "Could not extract a recipe from the photos"}), 422
+
+    draft = Recipe()
+    draft.name = result["name"].strip()[:128]
+    draft.description = result.get("description") or ""
+    if result.get("time") is not None:
+        draft.time = result["time"]
+    if result.get("cook_time") is not None:
+        draft.cook_time = result["cook_time"]
+    if result.get("prep_time") is not None:
+        draft.prep_time = result["prep_time"]
+    if result.get("yields") is not None:
+        draft.yields = result["yields"]
+
+    parsedIngredients = parseIngredients(
+        result.get("ingredients", []), household.language
+    )
+    items = match_items_for_household(household, parsedIngredients)
+
+    source_images = []
+    for file, data in zip(files, images):
+        assert file.filename
+        source_images.append(
+            save_image_file(data, file.filename, current_user.id).filename
+        )
+
+    return jsonify(
+        {
+            "recipe": draft.obj_to_dict() | {"source_images": source_images},
+            "items": items,
+        }
+    )
 
 
 @recipe.route("/discover", methods=["GET"])

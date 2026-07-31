@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 
 Model = db.Model
 if TYPE_CHECKING:
-    from app.models import Household, RecipeHistory, File, Report
+    from app.models import Household, RecipeHistory, File, Report, RecipeSourceImage
     from app.helpers.db_model_base import DbModelBase
 
     Model = DbModelBase
@@ -132,6 +132,17 @@ class Recipe(Model, DbModelAuthorizeMixin):
         ),
     )
 
+    source_images: Mapped[List["RecipeSourceImage"]] = cast(
+        Mapped[List["RecipeSourceImage"]],
+        db.relationship(
+            "RecipeSourceImage",
+            back_populates="recipe",
+            cascade="all, delete-orphan",
+            lazy="selectin",
+            order_by="RecipeSourceImage.position",
+        ),
+    )
+
     def obj_to_dict(
         self,
         skip_columns: list[str] | None = None,
@@ -164,6 +175,7 @@ class Recipe(Model, DbModelAuthorizeMixin):
         res = self.obj_to_dict(skip_columns, include_columns)
         res["items"] = [e.obj_to_item_dict() for e in self.items]
         res["tags"] = [e.obj_to_item_dict() for e in self.tags]
+        res["source_images"] = [e.filename for e in self.source_images]
         res["household"] = self.household.obj_to_public_dict()
 
         for column_name in skip_columns or []:

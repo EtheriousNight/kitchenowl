@@ -68,6 +68,9 @@ DISABLE_ONBOARDING = os.getenv("DISABLE_ONBOARDING", "False").lower() == "true"
 
 COLLECT_METRICS = os.getenv("COLLECT_METRICS", "False").lower() == "true"
 
+LLM_MODEL = os.getenv("LLM_MODEL")
+LLM_API_URL = os.getenv("LLM_API_URL")
+
 DB_URL = URL.create(
     os.getenv("DB_DRIVER", "sqlite"),
     username=get_secret("DB_USER"),

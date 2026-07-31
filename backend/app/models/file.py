@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped
 
 Model = db.Model
 if TYPE_CHECKING:
-    from app.models import Household, Recipe, Expense
+    from app.models import Household, Recipe, Expense, RecipeSourceImage
     from app.helpers.db_model_base import DbModelBase
 
     Model = DbModelBase
@@ -66,6 +66,13 @@ class File(Model, DbModelAuthorizeMixin):
             uselist=False,
         ),
     )
+    recipe_source_images: Mapped[list["RecipeSourceImage"]] = cast(
+        Mapped[list["RecipeSourceImage"]],
+        db.relationship(
+            "RecipeSourceImage",
+            back_populates="file",
+        ),
+    )
 
     def delete(self):
         """
@@ -81,6 +88,7 @@ class File(Model, DbModelAuthorizeMixin):
             and not self.recipe
             and not self.expense
             and not self.profile_picture
+            and not self.recipe_source_images
         )
 
     def checkAuthorized(
@@ -94,6 +102,12 @@ class File(Model, DbModelAuthorizeMixin):
             if self.recipe.visibility == RecipeVisibility.PRIVATE:
                 super().checkAuthorized(
                     household_id=self.recipe.household_id, requires_admin=requires_admin
+                )
+        elif self.recipe_source_images:
+            recipe = self.recipe_source_images[0].recipe
+            if recipe.visibility == RecipeVisibility.PRIVATE:
+                super().checkAuthorized(
+                    household_id=recipe.household_id, requires_admin=requires_admin
                 )
         elif self.household and current_user:
             pass  # profile pictures are public for logged in users

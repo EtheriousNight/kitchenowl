@@ -8,9 +8,10 @@ import requests
 from app.config import FRONT_URL
 from app.errors import ForbiddenRequest
 from app.models.recipe import RecipeVisibility
-from app.service.ingredient_parsing import parseIngredients
+from app.service import recipe_ocr
+from app.service.ingredient_parsing import match_items_for_household, parseIngredients
 
-from app.models import Recipe, Item, Household
+from app.models import Recipe, Household
 
 # taken from the recipe-scrapers library to circumvent anti-scraping measures that block requests with the default user agent
 USER_AGENT = f"Mozilla/5.0 (compatible; Windows NT 10.0; Win64; x64; rv:{recipe_scrapers_version}) recipe-scrapers/{recipe_scrapers_version}"
@@ -26,7 +27,9 @@ request_manager = Manager(
 )
 
 
-def scrapePublic(url: str, html: str, household: Household) -> dict[str, Any] | None:
+def scrapePublic(
+    url: str, html: str, household: Household, auto_merge_description: bool = True
+) -> dict[str, Any] | None:
     try:
         scraper = scrape_html(html, url, supported_only=False)
     except Exception:
@@ -108,17 +111,34 @@ def scrapePublic(url: str, html: str, household: Household) -> dict[str, Any] | 
     recipe.description = description
     recipe.photo = scraper.image()
     recipe.source = url
-    items = {}
-    for ingredient in parseIngredients(scraper.ingredients(), household.language):
-        name = ingredient.name if ingredient.name else ingredient.originalText or ""
-        item = Item.find_name_starts_with(household.id, name)
-        if item:
-            items[ingredient.originalText] = item.obj_to_dict() | {
-                "description": ingredient.description,
-                "optional": False,
-            }
-        else:
-            items[ingredient.originalText] = None
+    parsedIngredients = parseIngredients(scraper.ingredients(), household.language)
+    items = match_items_for_household(household, parsedIngredients)
+
+    if auto_merge_description and recipe_ocr.is_configured():
+        try:
+            merged = recipe_ocr.merge_ingredient_amounts_into_description(
+                recipe.description,
+                [
+                    {"name": i.name, "description": i.description}
+                    for i in parsedIngredients
+                    if i.name
+                ],
+                household.language,
+            )
+            if merged:
+                recipe.description = merged
+            else:
+                print(
+                    "Recipe scraping: could not merge ingredient amounts into "
+                    "the description, keeping the plain scraped description"
+                )
+        except Exception as e:
+            # best-effort - keep the plain scraped description on failure
+            print(
+                f"Recipe scraping: merging ingredient amounts into the "
+                f"description failed ({e}), keeping the plain scraped description"
+            )
+
     return {
         "recipe": recipe.obj_to_dict(),
         "items": items,
@@ -175,7 +195,14 @@ def scrapeKitchenOwl(
     return {"recipe": recipe, "items": items}
 
 
-def scrape(url: str, household: Household) -> dict[str, Any] | None:
+def scrape(
+    url: str, household: Household, auto_merge_description: bool = True
+) -> dict[str, Any] | None:
+    """Scrapes a recipe from a URL. `auto_merge_description` controls whether
+    ingredient amounts are woven into the instructions by AI right away -
+    callers that only need the ingredients, or that merge themselves, should
+    pass False to save that LLM call.
+    """
     localMatch = re.match(
         r"(kitchenowl:\/\/|"
         + re.escape((FRONT_URL or "").removesuffix("/"))
@@ -207,4 +234,4 @@ def scrape(url: str, household: Household) -> dict[str, Any] | None:
             url, kitchenowlMatch.group(1) + "/api", int(kitchenowlMatch.group(3))
         )
 
-    return scrapePublic(url, res.text, household)
+    return scrapePublic(url, res.text, household, auto_merge_description)

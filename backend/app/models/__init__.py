@@ -1,3 +1,4 @@
+# ruff: noqa: F401  # this module only re-exports the models
 from .user import User
 from .item import Item
 from .association import Association
@@ -5,6 +6,7 @@ from .expense import Expense, ExpensePaidFor
 from .settings import Settings
 from .history import History, Status
 from .recipe import RecipeTags, RecipeItems, Recipe
+from .recipe_source_image import RecipeSourceImage
 from .planner import Planner
 from .tag import Tag
 from .shoppinglist import ShoppinglistItems, Shoppinglist

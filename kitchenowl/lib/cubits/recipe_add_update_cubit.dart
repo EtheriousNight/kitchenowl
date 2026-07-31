@@ -63,6 +63,7 @@ class AddUpdateRecipeCubit extends ReplayCubit<AddUpdateRecipeState> {
             yields: _state.yields,
             source: _state.source,
             image: image ?? recipe.image,
+            sourceImages: recipe.sourceImages,
             items: _state.items,
             tags: _state.selectedTags,
             visibility: _state.visibility,
@@ -117,6 +118,17 @@ class AddUpdateRecipeCubit extends ReplayCubit<AddUpdateRecipeState> {
     if (scrape.$1 != null && scrape.$1!.recipe.description.isNotEmpty) {
       setDescription(scrape.$1!.recipe.description);
     }
+  }
+
+  /// Fetches a suggested rewrite of the currently saved recipe's description
+  /// with ingredient amounts woven in, without applying it - the caller
+  /// decides whether/how to let the user confirm before calling
+  /// [setDescription].
+  Future<String?> fetchRefinedDescription() async {
+    if (recipe.id == null) return null;
+    final res = await ApiService.getInstance().refineRecipeDescription(recipe);
+
+    return res.$1;
   }
 
   void setTime(int time) {

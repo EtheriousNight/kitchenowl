@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:kitchenowl/helpers/named_bytearray.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/recipe.dart';
 import 'package:kitchenowl/models/recipe_scrape.dart';
@@ -11,6 +12,8 @@ extension RecipeApi on ApiService {
 
   // ignore: constant_identifier_names
   static const Duration _TIMEOUT_SCRAPE = Duration(minutes: 3);
+  // ignore: constant_identifier_names
+  static const Duration _TIMEOUT_SCAN_PHOTOS = Duration(minutes: 3);
   static const Duration _TIMEOUT_GET_RECIPES = Duration(seconds: 10);
 
   Future<List<Recipe>?> getRecipes(Household household) async {
@@ -111,6 +114,35 @@ extension RecipeApi on ApiService {
     final body = jsonDecode(res.body);
 
     return (RecipeScrape.fromJson(body), 200);
+  }
+
+  Future<(RecipeScrape?, int)> scanRecipePhotos(
+    Household household,
+    List<NamedByteArray> photos,
+  ) async {
+    final res = await postMultipleBytes(
+      '${householdPath(household)}$baseRoute/scan-photos',
+      photos,
+      timeout: _TIMEOUT_SCAN_PHOTOS,
+    );
+    if (res.statusCode != 200) return (null, res.statusCode);
+
+    final body = jsonDecode(res.body);
+
+    return (RecipeScrape.fromJson(body), 200);
+  }
+
+  Future<(String?, int)> refineRecipeDescription(Recipe recipe) async {
+    final res = await post(
+      '$baseRoute/${recipe.id}/refine-description',
+      null,
+      timeout: _TIMEOUT_SCRAPE,
+    );
+    if (res.statusCode != 200) return (null, res.statusCode);
+
+    final body = jsonDecode(res.body);
+
+    return (body['description'] as String, 200);
   }
 
   Future<List<Recipe>?> searchAllRecipes(String query,
