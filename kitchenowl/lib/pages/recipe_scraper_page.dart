@@ -214,6 +214,7 @@ class _RecipeScraperPageState extends State<RecipeScraperPage> {
               household: widget.household,
               title: state.recipe.name,
               items: state.items,
+              aiWarning: state.aiWarning,
               onItemSelected: cubit.updateItem,
               isValid: state.isValid(),
               onNext: () async {

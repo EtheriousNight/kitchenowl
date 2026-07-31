@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:kitchenowl/helpers/ai_error.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/models/item.dart';
@@ -15,6 +16,10 @@ class RecipeScrapeReviewBody extends StatelessWidget {
   final bool isValid;
   final VoidCallback onNext;
 
+  /// Reason the AI could not refine this recipe, shown as a banner - the
+  /// result is still usable, just not refined.
+  final String? aiWarning;
+
   const RecipeScrapeReviewBody({
     super.key,
     required this.household,
@@ -23,6 +28,7 @@ class RecipeScrapeReviewBody extends StatelessWidget {
     required this.onItemSelected,
     required this.isValid,
     required this.onNext,
+    this.aiWarning,
   });
 
   @override
@@ -37,6 +43,18 @@ class RecipeScrapeReviewBody extends StatelessWidget {
           constraints: const BoxConstraints.expand(width: 1600),
           child: CustomScrollView(
             slivers: [
+              if (aiWarning != null)
+                SliverToBoxAdapter(
+                  child: Card(
+                    margin: const EdgeInsets.all(16),
+                    child: ListTile(
+                      leading: const Icon(Icons.warning_amber_rounded),
+                      title:
+                          Text(AppLocalizations.of(context)!.aiWarningNotRefined),
+                      subtitle: Text(aiErrorMessage(context, aiWarning)),
+                    ),
+                  ),
+                ),
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverToBoxAdapter(

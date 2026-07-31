@@ -15,6 +15,7 @@ import 'package:kitchenowl/models/recipe.dart';
 import 'package:kitchenowl/models/update_value.dart';
 import 'package:kitchenowl/pages/item_page.dart';
 import 'package:kitchenowl/pages/item_search_page.dart';
+import 'package:kitchenowl/helpers/ai_error.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/widgets/recipe_time_settings.dart';
 import 'package:responsive_builder/responsive_builder.dart';
@@ -602,15 +603,19 @@ class _AddUpdateRecipePageState extends State<AddUpdateRecipePage> {
                                       alignment: Alignment.centerRight,
                                       child: LoadingElevatedButton(
                                         onPressed: () async {
-                                          final refined =
+                                          final (refined, reason) =
                                               await cubit.fetchRefinedDescription();
                                           if (!context.mounted) return;
                                           if (refined == null) {
                                             showSnackbar(
                                               context: context,
                                               content: Text(
-                                                AppLocalizations.of(context)!
-                                                    .recipeRefineDescriptionFailed,
+                                                reason != null
+                                                    ? aiErrorMessage(
+                                                        context, reason)
+                                                    : AppLocalizations.of(
+                                                            context)!
+                                                        .recipeRefineDescriptionFailed,
                                               ),
                                             );
                                             return;

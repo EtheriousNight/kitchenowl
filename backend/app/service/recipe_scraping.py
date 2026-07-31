@@ -5,11 +5,12 @@ from recipe_scrapers._exceptions import SchemaOrgException
 from recipe_scrapers.__version__ import __version__ as recipe_scrapers_version
 from requests_hardened import Config, Manager
 import requests
-from app.config import FRONT_URL
+from app.config import FRONT_URL, app
 from app.errors import ForbiddenRequest
 from app.models.recipe import RecipeVisibility
 from app.service import recipe_ocr
 from app.service.ingredient_parsing import match_items_for_household, parseIngredients
+from app.util.llm_json import AIError
 
 from app.models import Recipe, Household
 
@@ -114,18 +115,14 @@ def scrapePublic(
     parsedIngredients = parseIngredients(scraper.ingredients(), household.language)
     items = match_items_for_household(household, parsedIngredients)
 
+    # the scrape itself succeeded, so an unreachable AI must not fail the
+    # request - it is reported alongside the plain result instead
+    ai_warning = None
     if refine_with_ai and recipe_ocr.is_configured():
         try:
             translated = recipe_ocr.translate(recipe.name, household.language)
             if translated:
                 recipe.name = translated.strip()[:128]
-        except Exception as e:
-            # best-effort - keep the scraped title on failure
-            print(
-                f"Recipe scraping: translating the title failed ({e}), "
-                "keeping the scraped title"
-            )
-        try:
             merged = recipe_ocr.merge_ingredient_amounts_into_description(
                 recipe.description,
                 [
@@ -138,20 +135,23 @@ def scrapePublic(
             if merged:
                 recipe.description = merged
             else:
-                print(
+                app.logger.warning(
                     "Recipe scraping: could not merge ingredient amounts into "
                     "the description, keeping the plain scraped description"
                 )
+        except AIError as e:
+            ai_warning = e.reason
+            app.logger.warning(f"Recipe scraping: AI refinement unavailable ({e})")
         except Exception as e:
-            # best-effort - keep the plain scraped description on failure
-            print(
-                f"Recipe scraping: merging ingredient amounts into the "
-                f"description failed ({e}), keeping the plain scraped description"
+            app.logger.warning(
+                f"Recipe scraping: AI refinement failed ({e}), "
+                "keeping the plain scraped recipe"
             )
 
     return {
         "recipe": recipe.obj_to_dict(),
         "items": items,
+        "ai_warning": ai_warning,
     }
 
 

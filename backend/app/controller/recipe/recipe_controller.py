@@ -15,6 +15,7 @@ from app.service.file_has_access_or_download import file_has_access_or_download
 from app.service.ingredient_parsing import match_items_for_household, parseIngredients
 from app.service.recipe_scraping import scrape
 from app.util.filename_validator import allowed_file
+from app.util.llm_json import AIError
 from .schemas import (
     SearchByNameRequest,
     AddRecipe,
@@ -262,9 +263,12 @@ def refineRecipeDescription(id):
         if matched
     ]
 
-    newDescription = recipe_ocr.merge_ingredient_amounts_into_description(
-        recipe.description, items, recipe.household.language
-    )
+    try:
+        newDescription = recipe_ocr.merge_ingredient_amounts_into_description(
+            recipe.description, items, recipe.household.language
+        )
+    except AIError as e:
+        return jsonify({"msg": "AI is unavailable", "reason": e.reason}), 503
     if not newDescription:
         return jsonify({"msg": "Could not refine the description"}), 422
 
@@ -330,7 +334,10 @@ def scanRecipePhotos(household_id):
             return jsonify({"msg": "invalid file"}), 400
     images = [file.read() for file in files]
 
-    result = recipe_ocr.scan_recipe_photos(images, household.language)
+    try:
+        result = recipe_ocr.scan_recipe_photos(images, household.language)
+    except AIError as e:
+        return jsonify({"msg": "AI is unavailable", "reason": e.reason}), 503
     if result is None:
         return jsonify({"msg": "Could not extract a recipe from the photos"}), 422
 

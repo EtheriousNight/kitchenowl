@@ -6,9 +6,14 @@ class RecipeScrape extends Equatable {
   final Recipe recipe;
   final Map<String, RecipeItem?> items;
 
+  /// Set when the server could reach the recipe but not the AI that refines
+  /// it, so the result is usable but unrefined.
+  final String? aiWarning;
+
   const RecipeScrape({
     required this.recipe,
     required this.items,
+    this.aiWarning,
   });
 
   factory RecipeScrape.fromJson(Map<String, dynamic> map) => RecipeScrape(
@@ -17,8 +22,9 @@ class RecipeScrape extends Equatable {
           (key, value) =>
               MapEntry(key, value != null ? RecipeItem.fromJson(value) : null),
         ),
+        aiWarning: map['ai_warning'],
       );
 
   @override
-  List<Object?> get props => [recipe, items];
+  List<Object?> get props => [recipe, items, aiWarning];
 }

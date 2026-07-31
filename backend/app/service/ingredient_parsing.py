@@ -4,7 +4,7 @@ import ingredient_parser.dataclasses
 from litellm import completion
 import json
 
-from app.config import SUPPORTED_LANGUAGES, LLM_MODEL, LLM_API_URL
+from app.config import SUPPORTED_LANGUAGES, LLM_MODEL, LLM_API_URL, app
 from app.models import Household, Item
 from app.util.llm_json import call_with_schema_fallback, parse_llm_json
 
@@ -174,7 +174,10 @@ def parseIngredients(
         try:
             return parseLLM(ingredients, targetLanguageCode) or parseNLP(ingredients)
         except Exception as e:
-            print("Error parsing ingredients:", e)
+            # the rule-based parser still produces usable items, so this stays
+            # a silent fallback - callers report AI outages from their own,
+            # non-recoverable AI steps
+            app.logger.warning(f"Error parsing ingredients ({e}), falling back to NLP")
     return parseNLP(ingredients)
 
 

@@ -116,7 +116,7 @@ extension RecipeApi on ApiService {
     return (RecipeScrape.fromJson(body), 200);
   }
 
-  Future<(RecipeScrape?, int)> scanRecipePhotos(
+  Future<(RecipeScrape?, int, String?)> scanRecipePhotos(
     Household household,
     List<NamedByteArray> photos,
   ) async {
@@ -125,24 +125,38 @@ extension RecipeApi on ApiService {
       photos,
       timeout: _TIMEOUT_SCAN_PHOTOS,
     );
-    if (res.statusCode != 200) return (null, res.statusCode);
+    if (res.statusCode != 200) {
+      return (null, res.statusCode, _aiErrorReason(res.body));
+    }
 
     final body = jsonDecode(res.body);
 
-    return (RecipeScrape.fromJson(body), 200);
+    return (RecipeScrape.fromJson(body), 200, null);
   }
 
-  Future<(String?, int)> refineRecipeDescription(Recipe recipe) async {
+  Future<(String?, int, String?)> refineRecipeDescription(Recipe recipe) async {
     final res = await post(
       '$baseRoute/${recipe.id}/refine-description',
       null,
       timeout: _TIMEOUT_SCRAPE,
     );
-    if (res.statusCode != 200) return (null, res.statusCode);
+    if (res.statusCode != 200) {
+      return (null, res.statusCode, _aiErrorReason(res.body));
+    }
 
     final body = jsonDecode(res.body);
 
-    return (body['description'] as String, 200);
+    return (body['description'] as String, 200, null);
+  }
+
+  /// Why the server could not use the AI, if it said so - see
+  /// `aiErrorMessage()` for turning it into something readable.
+  String? _aiErrorReason(String body) {
+    try {
+      return jsonDecode(body)['reason'] as String?;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<List<Recipe>?> searchAllRecipes(String query,

@@ -1,8 +1,10 @@
 import io
 from unittest.mock import patch
 
-from app.models import File, RecipeSourceImage
+from app.models import File, Household, RecipeSourceImage
 from app.service.delete_unused import deleteUnusedFiles
+from app.service.recipe_scraping import scrapePublic
+from app.util.llm_json import AIError
 
 
 def test_recipe_creation(
@@ -167,6 +169,32 @@ def test_refine_description_returns_preview_without_saving(
     assert response.get_json()["description"] != "Mix 300g flour with milk."
 
 
+_RECIPE_HTML = """<html><head><script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Recipe","name":"Pancakes",
+"recipeIngredient":["300g flour"],"recipeInstructions":"Mix it."}
+</script></head><body></body></html>"""
+
+
+def test_scrape_reports_ai_outage_as_warning_instead_of_failing(household_id):
+    household = Household.find_by_id(household_id)
+
+    with (
+        patch(
+            "app.service.recipe_scraping.recipe_ocr.is_configured", return_value=True
+        ),
+        patch(
+            "app.service.recipe_scraping.recipe_ocr.translate",
+            side_effect=AIError("credits", Exception("no credits left")),
+        ),
+    ):
+        result = scrapePublic("https://example.com/recipe", _RECIPE_HTML, household)
+
+    # the scrape itself worked, so it is returned - just unrefined and flagged
+    assert result is not None
+    assert result["recipe"]["name"] == "Pancakes"
+    assert result["ai_warning"] == "credits"
+
+
 def test_scan_recipe_photos_requires_ai_configured(
     user_client_with_household, household_id
 ):
@@ -201,6 +229,60 @@ def test_scan_recipe_photos_returns_422_when_unreadable(
             content_type="multipart/form-data",
         )
     assert response.status_code == 422
+
+
+def test_scan_recipe_photos_reports_ai_outage_as_503(
+    user_client_with_household, household_id
+):
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.scan_recipe_photos",
+            side_effect=AIError("credits", Exception("no credits left")),
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/household/{household_id}/recipe/scan-photos",
+            data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+            content_type="multipart/form-data",
+        )
+    # not 422 - the photos are fine, the provider isn't
+    assert response.status_code == 503
+    assert response.get_json()["reason"] == "credits"
+
+
+def test_refine_description_reports_ai_outage_as_503(
+    user_client_with_household, recipe_with_items
+):
+    recipe_id = recipe_with_items
+    user_client_with_household.post(
+        f"/api/recipe/{recipe_id}",
+        json={"source": "https://example.com/recipe"},
+    )
+
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.scrape",
+            return_value={"recipe": {}, "items": {"300g flour": None}},
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr"
+            ".merge_ingredient_amounts_into_description",
+            side_effect=AIError("rate_limit", Exception("slow down")),
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/recipe/{recipe_id}/refine-description"
+        )
+    assert response.status_code == 503
+    assert response.get_json()["reason"] == "rate_limit"
 
 
 def test_scan_recipe_photos_creates_draft_with_source_images(

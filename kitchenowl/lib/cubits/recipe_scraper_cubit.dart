@@ -78,16 +78,19 @@ class RecipeScraperForbiddenState extends RecipeScraperState {}
 class RecipeScraperUnsupportedState extends RecipeScraperState {}
 
 class RecipeScraperLoadedState extends RecipeScraperState {
+  final String? aiWarning;
   final Recipe recipe;
   final Map<String, RecipeItem?> items;
 
   const RecipeScraperLoadedState({
     required this.recipe,
     required this.items,
+    this.aiWarning,
   });
 
   RecipeScraperLoadedState.fromScrape(RecipeScrape scrape)
-      : recipe = scrape.recipe,
+      : aiWarning = scrape.aiWarning,
+        recipe = scrape.recipe,
         items = scrape.items.map(
           (key, value) => MapEntry(
             key,
@@ -105,10 +108,11 @@ class RecipeScraperLoadedState extends RecipeScraperState {
       RecipeScraperLoadedState(
         recipe: recipe ?? this.recipe,
         items: items ?? this.items,
+        aiWarning: aiWarning,
       );
 
   bool isValid() => true;
 
   @override
-  List<Object?> get props => [recipe, items];
+  List<Object?> get props => [recipe, items, aiWarning];
 }

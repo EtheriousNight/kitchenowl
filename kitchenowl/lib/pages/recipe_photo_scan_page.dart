@@ -4,6 +4,7 @@ import 'package:kitchenowl/cubits/household_cubit.dart';
 import 'package:kitchenowl/cubits/recipe_photo_scan_cubit.dart';
 import 'package:kitchenowl/enums/update_enum.dart';
 import 'package:kitchenowl/helpers/named_bytearray.dart';
+import 'package:kitchenowl/helpers/ai_error.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/household.dart';
 import 'package:kitchenowl/pages/recipe_add_update_page.dart';
@@ -76,7 +77,9 @@ class _RecipePhotoScanPageState extends State<RecipePhotoScanPage> {
                 state is RecipePhotoScanUnreadableState ||
                 state is RecipePhotoScanErrorState) {
               final message = state is RecipePhotoScanUnavailableState
-                  ? AppLocalizations.of(context)!.recipeScanPhotosUnavailable
+                  ? state.reason != null
+                      ? aiErrorMessage(context, state.reason)
+                      : AppLocalizations.of(context)!.recipeScanPhotosUnavailable
                   : state is RecipePhotoScanUnreadableState
                       ? AppLocalizations.of(context)!.recipeScanPhotosUnreadable
                       : AppLocalizations.of(context)!.error;

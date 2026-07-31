@@ -124,11 +124,11 @@ class AddUpdateRecipeCubit extends ReplayCubit<AddUpdateRecipeState> {
   /// with ingredient amounts woven in, without applying it - the caller
   /// decides whether/how to let the user confirm before calling
   /// [setDescription].
-  Future<String?> fetchRefinedDescription() async {
-    if (recipe.id == null) return null;
+  Future<(String?, String?)> fetchRefinedDescription() async {
+    if (recipe.id == null) return (null, null);
     final res = await ApiService.getInstance().refineRecipeDescription(recipe);
 
-    return res.$1;
+    return (res.$1, res.$3);
   }
 
   void setTime(int time) {

@@ -24,7 +24,7 @@ class RecipePhotoScanCubit extends Cubit<RecipePhotoScanState> {
     if (res.$1 != null) {
       emit(RecipePhotoScanLoadedState.fromScrape(res.$1!));
     } else if (res.$2 == 503) {
-      emit(RecipePhotoScanUnavailableState());
+      emit(RecipePhotoScanUnavailableState(res.$3));
     } else if (res.$2 == 422) {
       emit(RecipePhotoScanUnreadableState());
     } else {
@@ -70,7 +70,15 @@ class RecipePhotoScanLoadingState extends RecipePhotoScanState {}
 
 class RecipePhotoScanErrorState extends RecipePhotoScanState {}
 
-class RecipePhotoScanUnavailableState extends RecipePhotoScanState {}
+class RecipePhotoScanUnavailableState extends RecipePhotoScanState {
+  /// Why the AI is unavailable, or null if it isn't configured at all.
+  final String? reason;
+
+  const RecipePhotoScanUnavailableState([this.reason]);
+
+  @override
+  List<Object?> get props => [reason];
+}
 
 class RecipePhotoScanUnreadableState extends RecipePhotoScanState {}
 
