@@ -14,7 +14,6 @@ from app.service import recipe_ocr
 from app.service.file_has_access_or_download import file_has_access_or_download
 from app.service.ingredient_parsing import match_items_for_household, parseIngredients
 from app.service.recipe_scraping import scrape
-from app.util.description_splitter import split
 from app.util.filename_validator import allowed_file
 from .schemas import (
     SearchByNameRequest,
@@ -257,15 +256,11 @@ def refineRecipeDescription(id):
     if not scraped:
         return jsonify({"msg": "Could not read the recipe source"}), 422
 
-    items: list[dict[str, str | None]] = []
-    for originalText, matched in scraped["items"].items():
-        if matched:
-            items.append(
-                {"name": matched["name"], "description": matched["description"]}
-            )
-        else:
-            name, description = split(originalText)
-            items.append({"name": name, "description": description})
+    items: list[dict[str, str | None]] = [
+        {"name": matched["name"], "description": matched["description"]}
+        for matched in scraped["items"].values()
+        if matched
+    ]
 
     newDescription = recipe_ocr.merge_ingredient_amounts_into_description(
         recipe.description, items, recipe.household.language

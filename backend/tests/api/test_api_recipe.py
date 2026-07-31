@@ -238,6 +238,53 @@ def test_scan_recipe_photos_creates_draft_with_source_images(
     assert response.status_code == 200
 
 
+def test_scan_recipe_photos_prefills_unmatched_ingredients(
+    user_client_with_household, household_id
+):
+    scanned = {
+        "name": "Pancakes",
+        "description": "Mix 300g flour with milk.",
+        "ingredients": ["300g flour"],
+    }
+    with (
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "app.controller.recipe.recipe_controller.recipe_ocr.scan_recipe_photos",
+            return_value=scanned,
+        ),
+    ):
+        response = user_client_with_household.post(
+            f"/api/household/{household_id}/recipe/scan-photos",
+            data={"file": (io.BytesIO(b"fake-jpeg-bytes"), "photo.jpg")},
+            content_type="multipart/form-data",
+        )
+    assert response.status_code == 200
+
+    # No item exists for it yet, so the parsed name/amount is offered instead
+    # of nothing, ready to be created on save
+    item = response.get_json()["items"]["300g flour"]
+    assert item is not None
+    assert item.get("id") is None
+    assert item["name"].lower() == "flour"
+    assert "300" in item["description"]
+
+    response = user_client_with_household.post(
+        f"/api/household/{household_id}/recipe",
+        json={
+            "name": "Pancakes",
+            "description": scanned["description"],
+            "items": [item],
+        },
+    )
+    assert response.status_code == 200
+    created = response.get_json()["items"]
+    assert [e["name"].lower() for e in created] == ["flour"]
+    assert created[0]["id"] is not None
+
+
 def _upload_file(client) -> str:
     response = client.post(
         "/api/upload",

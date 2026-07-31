@@ -182,6 +182,10 @@ def match_items_for_household(
     """Matches parsed ingredients against the household's existing items, keyed
     by the ingredient's original text - the shape recipe scraping/OCR review
     UIs expect so the user can confirm/change each match.
+
+    Ingredients without an existing item are returned as an id-less item built
+    from the parsed name and amount, so the review UI shows them preselected
+    and saving the recipe creates them by name like any other new item.
     """
     items: dict[str, Any] = {}
     for ingredient in parsed:
@@ -194,5 +198,9 @@ def match_items_for_household(
                 "optional": False,
             }
         else:
-            items[key] = None
+            items[key] = {
+                "name": name,
+                "description": ingredient.description or "",
+                "optional": False,
+            }
     return items

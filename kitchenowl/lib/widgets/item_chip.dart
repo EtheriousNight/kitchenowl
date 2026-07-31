@@ -23,15 +23,13 @@ class ItemChip extends StatelessWidget {
       padding: EdgeInsets.zero,
       labelPadding:
           icon != null ? const EdgeInsets.only(left: 1, right: 4) : null,
+      // Only an amount written into the description itself (@item{2 tbsp}) is
+      // shown - the item's own amount from the ingredient list is not, since
+      // the instructions text already states the amount actually used there.
       label: Text(item.name +
-          (description != null
-              ? description!.isNotEmpty
-                  ? " (${_limitString(description!)})"
-                  : ""
-              : item is ItemWithDescription &&
-                      (item as ItemWithDescription).description.isNotEmpty
-                  ? " (${_limitString((item as ItemWithDescription).description)})"
-                  : "")),
+          (description != null && description!.isNotEmpty
+              ? " (${_limitString(description!)})"
+              : "")),
     );
   }
 
