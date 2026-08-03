@@ -69,8 +69,7 @@ def _mock_completion_response(annotation: dict) -> MagicMock:
 
 def _mock_ocr_response(annotation: dict) -> MagicMock:
     mock = MagicMock()
-    mock.status_code = 200
-    mock.json.return_value = {"document_annotation": json.dumps(annotation)}
+    mock.document_annotation = json.dumps(annotation)
     return mock
 
 
@@ -320,40 +319,45 @@ def test_scan_receipt_returns_none_when_pdf_cannot_be_rendered_for_vision_model(
 # --- Mistral dedicated OCR endpoint path specifics ---
 
 
+def test_litellm_ocr_response_can_be_constructed():
+    """Guards the OCRResponse.model_rebuild() workaround in the service: without
+    it every litellm.ocr() call fails on Python 3.14, which the tests above
+    wouldn't notice since they mock ocr() away. Drop this once litellm is
+    fixed and the workaround goes."""
+    from litellm.llms.base_llm.ocr.transformation import OCRResponse
+
+    response = OCRResponse(
+        pages=[], model="mistral-ocr-latest", document_annotation="{}"
+    )
+
+    assert response.document_annotation == "{}"
+
+
 def test_scan_receipt_via_mistral_ocr_endpoint(monkeypatch):
     _use_mistral_ocr(monkeypatch)
     with patch(
-        "requests.post", return_value=_mock_ocr_response(_annotation())
-    ) as mocked_post:
+        "app.service.receipt_scanning.ocr",
+        return_value=_mock_ocr_response(_annotation()),
+    ) as mocked_ocr:
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert result is not None
     assert result["store_name"] == "Test Store"
     assert result["date"] == _epoch_ms(2024, 3, 5, 14, 32, 0)
-    mocked_post.assert_called_once()
-    called_url = mocked_post.call_args.args[0]
-    assert called_url == receipt_scanning.MISTRAL_OCR_URL
-    assert mocked_post.call_args.kwargs["headers"]["Authorization"] == "Bearer test-key"
+    mocked_ocr.assert_called_once()
+    assert mocked_ocr.call_args.kwargs["model"] == receipt_scanning.MISTRAL_OCR_MODEL
+    assert mocked_ocr.call_args.kwargs["api_key"] == "test-key"
+    annotation_format = mocked_ocr.call_args.kwargs["document_annotation_format"]
+    assert annotation_format["json_schema"] is receipt_scanning.JSON_SCHEMA
 
 
-def test_scan_receipt_raises_on_mistral_ocr_request_exception(monkeypatch):
-    import requests
-
+def test_scan_receipt_raises_on_mistral_ocr_provider_failure(monkeypatch):
     _use_mistral_ocr(monkeypatch)
     with (
-        patch("requests.post", side_effect=requests.RequestException("timeout")),
-        pytest.raises(receipt_scanning.ReceiptScanServiceError),
-    ):
-        receipt_scanning.scanReceipt(b"fake-bytes")
-
-
-def test_scan_receipt_raises_on_mistral_ocr_non_200(monkeypatch):
-    _use_mistral_ocr(monkeypatch)
-    mock = MagicMock()
-    mock.status_code = 503
-    mock.text = "upstream unavailable"
-    with (
-        patch("requests.post", return_value=mock),
+        patch(
+            "app.service.receipt_scanning.ocr",
+            side_effect=RuntimeError("upstream unavailable"),
+        ),
         pytest.raises(receipt_scanning.ReceiptScanServiceError),
     ):
         receipt_scanning.scanReceipt(b"fake-bytes")
@@ -362,9 +366,8 @@ def test_scan_receipt_raises_on_mistral_ocr_non_200(monkeypatch):
 def test_scan_receipt_returns_none_for_unparsable_mistral_ocr_response(monkeypatch):
     _use_mistral_ocr(monkeypatch)
     mock = MagicMock()
-    mock.status_code = 200
-    mock.json.return_value = {"document_annotation": "not valid json"}
-    with patch("requests.post", return_value=mock):
+    mock.document_annotation = "not valid json"
+    with patch("app.service.receipt_scanning.ocr", return_value=mock):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert result is None
@@ -373,11 +376,12 @@ def test_scan_receipt_returns_none_for_unparsable_mistral_ocr_response(monkeypat
 def test_scan_receipt_via_mistral_ocr_sends_image_url_for_photos(monkeypatch):
     _use_mistral_ocr(monkeypatch)
     with patch(
-        "requests.post", return_value=_mock_ocr_response(_annotation())
-    ) as mocked_post:
+        "app.service.receipt_scanning.ocr",
+        return_value=_mock_ocr_response(_annotation()),
+    ) as mocked_ocr:
         receipt_scanning.scanReceipt(b"\xff\xd8\xff-jpeg-bytes")
 
-    document = mocked_post.call_args.kwargs["json"]["document"]
+    document = mocked_ocr.call_args.kwargs["document"]
     assert document["type"] == "image_url"
     assert document["image_url"].startswith("data:image/jpeg;base64,")
 
@@ -385,10 +389,11 @@ def test_scan_receipt_via_mistral_ocr_sends_image_url_for_photos(monkeypatch):
 def test_scan_receipt_via_mistral_ocr_sends_document_url_for_pdfs(monkeypatch):
     _use_mistral_ocr(monkeypatch)
     with patch(
-        "requests.post", return_value=_mock_ocr_response(_annotation())
-    ) as mocked_post:
+        "app.service.receipt_scanning.ocr",
+        return_value=_mock_ocr_response(_annotation()),
+    ) as mocked_ocr:
         receipt_scanning.scanReceipt(b"%PDF-1.7\n...")
 
-    document = mocked_post.call_args.kwargs["json"]["document"]
+    document = mocked_ocr.call_args.kwargs["document"]
     assert document["type"] == "document_url"
     assert document["document_url"].startswith("data:application/pdf;base64,")

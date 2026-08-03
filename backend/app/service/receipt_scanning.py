@@ -5,15 +5,25 @@ import os
 from datetime import datetime
 from typing import Any, cast
 
-import requests
-from litellm import completion
+from litellm import completion, ocr
+from litellm.llms.base_llm.ocr.transformation import OCRResponse
 from PIL import Image
 
 from app import app
 from app.config import MISTRAL_API_KEY
 from app.util.pdf_render import is_pdf, render_pdf_pages_to_image
 
-MISTRAL_OCR_URL = "https://api.mistral.ai/v1/ocr"
+# Workaround for an upstream litellm bug on Python 3.14 (litellm 1.93.0):
+# OCRResponse declares `object: str = "ocr"` next to fields annotated
+# `list[dict[str, object]]`. Under PEP 649 the annotations are evaluated after
+# the class body has run, so `object` resolves to the class attribute "ocr"
+# instead of the builtin, and pydantic reads it as a forward reference to an
+# undefined type - which makes every litellm.ocr() call fail. Rebuilding the
+# model with `ocr` bound to the builtin restores the intended annotation.
+# Remove once litellm ships a fix.
+OCRResponse.model_rebuild(_types_namespace={"ocr": object})
+
+MISTRAL_OCR_MODEL = "mistral/mistral-ocr-latest"
 
 # Optional explicit override - "mistral" or "litellm". If unset, the provider
 # is auto-detected: MISTRAL_API_KEY present -> dedicated Mistral OCR endpoint
@@ -233,9 +243,10 @@ def _mapItem(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _scan_with_mistral_ocr(image_bytes: bytes) -> dict[str, Any] | None:
-    """Sends the image to Mistral's dedicated OCR endpoint (mistral-ocr-latest),
-    which is purpose-built for documents/receipts and generally reads small
-    print more reliably than a generic vision-chat model."""
+    """Sends the image to Mistral's dedicated OCR endpoint (mistral-ocr-latest)
+    through litellm's ocr() API, which is purpose-built for documents/receipts
+    and generally reads small print more reliably than a generic vision-chat
+    model."""
     base64_data = base64.b64encode(image_bytes).decode("utf-8")
 
     # The OCR endpoint accepts both scanned photos and native PDF receipts,
@@ -253,45 +264,33 @@ def _scan_with_mistral_ocr(image_bytes: bytes) -> dict[str, Any] | None:
         }
     )
 
-    body = {
-        "document": document,
-        "model": "mistral-ocr-latest",
-        "include_image_base64": False,
-        "document_annotation_format": {
-            "type": "json_schema",
-            "json_schema": JSON_SCHEMA,
-        },
-    }
-
     try:
-        res = requests.post(
-            MISTRAL_OCR_URL,
-            headers={
-                "Authorization": f"Bearer {MISTRAL_API_KEY}",
-                "Content-Type": "application/json",
+        response = ocr(
+            model=MISTRAL_OCR_MODEL,
+            document=document,
+            api_key=MISTRAL_API_KEY,
+            include_image_base64=False,
+            document_annotation_format={
+                "type": "json_schema",
+                "json_schema": JSON_SCHEMA,
             },
-            json=body,
             timeout=30,
         )
-    except requests.RequestException as e:
+    except Exception as e:
+        # Same reasoning as in _scan_with_litellm: litellm normalizes every
+        # provider failure (timeout, rate limit, 5xx, auth) into its own
+        # exception hierarchy, so any of them means "provider unavailable".
         app.logger.warning(f"Mistral OCR request failed: {e}")
         raise ReceiptScanServiceError from e
 
-    if res.status_code != requests.codes.ok:
-        app.logger.warning(
-            f"Mistral OCR provider returned {res.status_code}: {res.text[:500]}"
-        )
-        raise ReceiptScanServiceError(f"OCR provider returned {res.status_code}")
-
     try:
-        data = res.json()
-        annotation = data["document_annotation"]
+        annotation = cast(Any, response).document_annotation
         if isinstance(annotation, str):
             annotation = json.loads(annotation)
         if not isinstance(annotation, dict):
             app.logger.warning("Mistral OCR response had no usable annotation")
             return None
-    except (ValueError, KeyError, TypeError) as e:
+    except (ValueError, AttributeError, TypeError) as e:
         app.logger.warning(f"Failed to parse Mistral OCR response: {e}")
         return None
     return cast(dict[str, Any], annotation)
