@@ -5,7 +5,7 @@ from litellm import completion
 import json
 import os
 
-from app.config import SUPPORTED_LANGUAGES
+from app.config import LLM_API_KEY, SUPPORTED_LANGUAGES
 
 LLM_MODEL = os.getenv("LLM_MODEL")
 LLM_API_URL = os.getenv("LLM_API_URL")
@@ -89,6 +89,7 @@ Return only JSON and nothing else.
     response = completion(
         model=cast(str, LLM_MODEL),
         api_base=LLM_API_URL,
+        api_key=LLM_API_KEY,
         # response_format={"type": "json_object"},
         messages=messages,
     )

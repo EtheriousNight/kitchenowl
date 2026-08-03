@@ -11,9 +11,7 @@ def _upload_file(client, url, filename="receipt.jpg"):
 
 
 def test_scan_receipt_success(user_client_with_household, household_id, monkeypatch):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     mocked_result = {
         "items": [
             {
@@ -55,9 +53,7 @@ def test_scan_receipt_success(user_client_with_household, household_id, monkeypa
 def test_scan_receipt_photo_persist_failure_is_non_fatal(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     mocked_result = {
         "items": [],
         "store_name": "Test Store",
@@ -85,9 +81,7 @@ def test_scan_receipt_photo_persist_failure_is_non_fatal(
 def test_scan_receipt_missing_file(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     response = user_client_with_household.post(
         f"/api/household/{household_id}/expense/scan-receipt",
         data={},
@@ -99,9 +93,7 @@ def test_scan_receipt_missing_file(
 def test_scan_receipt_disallowed_extension(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     response = _upload_file(
         user_client_with_household,
         f"/api/household/{household_id}/expense/scan-receipt",
@@ -114,9 +106,7 @@ def test_scan_receipt_rejects_uploads_no_provider_can_read(
     user_client_with_household, household_id, monkeypatch
 ):
     """Generally allowed for uploads, but pointless (and billable) to scan."""
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     for filename in ("receipt.txt", "receipt.jxl"):
         response = _upload_file(
             user_client_with_household,
@@ -129,9 +119,7 @@ def test_scan_receipt_rejects_uploads_no_provider_can_read(
 def test_scan_receipt_extraction_failure(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     with patch("app.service.receipt_scanning.scanReceipt", return_value=None):
         response = _upload_file(
             user_client_with_household,
@@ -143,9 +131,7 @@ def test_scan_receipt_extraction_failure(
 def test_scan_receipt_provider_error(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     with patch(
         "app.service.receipt_scanning.scanReceipt",
         side_effect=receipt_scanning.ReceiptScanServiceError("provider down"),
@@ -160,9 +146,7 @@ def test_scan_receipt_provider_error(
 def test_scan_receipt_not_configured(
     user_client_with_household, household_id, monkeypatch
 ):
-    monkeypatch.setattr(receipt_scanning, "VISION_LLM_MODEL", None)
-    monkeypatch.setattr(receipt_scanning, "MISTRAL_API_KEY", None)
-    monkeypatch.setattr(receipt_scanning, "OCR_PROVIDER", None)
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", None)
     response = _upload_file(
         user_client_with_household,
         f"/api/household/{household_id}/expense/scan-receipt",
@@ -198,9 +182,7 @@ def _onboard_admin_with_household(
 def test_scan_receipt_unauthenticated(
     client, admin_username, admin_name, admin_password, household_name, monkeypatch
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
     household_id = _onboard_admin_with_household(
         client, admin_username, admin_name, admin_password, household_name
     )
@@ -224,9 +206,7 @@ def test_scan_receipt_forbidden_not_member(
     household_name,
     monkeypatch,
 ):
-    monkeypatch.setattr(
-        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
-    )
+    monkeypatch.setattr(receipt_scanning, "OCR_MODEL", "mistral/pixtral-large-latest")
 
     household_id = _onboard_admin_with_household(
         client, admin_username, admin_name, admin_password, household_name

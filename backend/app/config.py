@@ -101,7 +101,14 @@ GOOGLE_CLIENT_SECRET = get_secret("GOOGLE_CLIENT_SECRET")
 APPLE_CLIENT_ID = os.getenv("APPLE_CLIENT_ID")
 APPLE_CLIENT_SECRET = get_secret("APPLE_CLIENT_SECRET")
 
-MISTRAL_API_KEY = get_secret("MISTRAL_API_KEY")
+# Key for the chat model (LLM_MODEL, used for ingredient parsing and, when
+# OCR runs on a vision-chat model, for receipt scanning too) and a separate
+# one for the dedicated OCR model. They are deliberately not interchangeable:
+# falling back from one to the other would send a key to whichever provider
+# the other model happens to live at. Either may be left unset, in which case
+# litellm resolves the provider's own env var (OPENAI_API_KEY, ...) instead.
+LLM_API_KEY = get_secret("LLM_API_KEY")
+OCR_API_KEY = get_secret("OCR_API_KEY")
 
 SUPPORTED_LANGUAGES = {
     "en": "English",
