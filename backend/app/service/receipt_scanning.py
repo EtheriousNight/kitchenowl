@@ -1,15 +1,17 @@
 import base64
+import io
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, cast
 
 import requests
 from litellm import completion
+from PIL import Image
 
 from app import app
 from app.config import MISTRAL_API_KEY
-from app.util.pdf_render import is_pdf
+from app.util.pdf_render import is_pdf, render_pdf_pages_to_image
 
 MISTRAL_OCR_URL = "https://api.mistral.ai/v1/ocr"
 
@@ -33,7 +35,9 @@ _PROMPT = (
     "Du bist ein Kassenbon-Scanner. Analysiere das angehängte Bild eines "
     "Kassenbons/einer Quittung und extrahiere die Daten exakt gemäß dem "
     "vorgegebenen JSON-Schema. Antworte ausschließlich mit validem JSON, das "
-    "dem Schema entspricht - kein Fließtext, keine Markdown-Codeblöcke."
+    "dem Schema entspricht - kein Fließtext, keine Markdown-Codeblöcke. "
+    "Abzüge wie Pfandrückgaben, Rabatte oder Gutscheine sind eigene Positionen "
+    "mit negativem Preis - lass sie nicht weg."
 )
 
 
@@ -105,35 +109,23 @@ JSON_SCHEMA = {
                 },
                 "type": "array",
             },
-            "payment": {
-                "properties": {
-                    "amount": {"type": "string"},
-                    "method": {"type": "string"},
-                    "transaction_details": {"type": "string"},
-                },
-                "required": ["method", "amount", "transaction_details"],
-                "type": "object",
-            },
             "store": {
                 "properties": {
                     "address": {"type": "string"},
-                    "currency": {"type": "string"},
                     "name": {"type": "string"},
-                    "phone": {"type": "string"},
                 },
-                "required": ["name", "address", "phone", "currency"],
+                "required": ["name", "address"],
                 "type": "object",
             },
             "summary": {
                 "properties": {
                     "total_amount": {"type": "string"},
-                    "total_items": {"minLength": 1, "type": "string"},
                 },
-                "required": ["total_items", "total_amount"],
+                "required": ["total_amount"],
                 "type": "object",
             },
         },
-        "required": ["date", "store", "items", "summary", "payment"],
+        "required": ["date", "store", "items", "summary"],
         "type": "object",
     },
     "strict": True,
@@ -167,6 +159,18 @@ def is_configured() -> bool:
     return _active_provider() is not None
 
 
+def _image_mime_type(image_bytes: bytes) -> str:
+    """Mime type for the data URL the providers are given. Guessing "jpeg" for
+    a PNG/WebP upload makes some of them reject the request outright."""
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            if image.format:
+                return f"image/{image.format.lower()}"
+    except Exception:
+        pass
+    return "image/jpeg"
+
+
 def _parse_float(value: Any) -> float | None:
     if value is None:
         return None
@@ -179,8 +183,10 @@ def _parse_float(value: Any) -> float | None:
 def _parse_datetime(value: Any) -> int | None:
     """Parses a receipt date/time string into epoch milliseconds (UTC).
 
-    Printed receipts never carry timezone information, so a naive parsed
-    value is treated as UTC directly rather than guessing a local zone.
+    Printed receipts never carry timezone information. A naive value is read in
+    the server's local zone, which is the closest stand-in for where the
+    receipt was issued - treating it as UTC would push a late-evening purchase
+    onto the following day for anyone east of Greenwich.
     """
     if not value or not isinstance(value, str):
         return None
@@ -202,7 +208,7 @@ def _parse_datetime(value: Any) -> int | None:
     if dt is None:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone()
     return int(dt.timestamp() * 1000)
 
 
@@ -245,7 +251,7 @@ def _scan_with_mistral_ocr(image_bytes: bytes) -> dict[str, Any] | None:
         if is_pdf(image_bytes)
         else {
             "type": "image_url",
-            "image_url": f"data:image/jpeg;base64,{base64_data}",
+            "image_url": (f"data:{_image_mime_type(image_bytes)};base64,{base64_data}"),
         }
     )
 
@@ -297,6 +303,16 @@ def _scan_with_litellm(image_bytes: bytes) -> dict[str, Any] | None:
     """Sends the image to a configurable vision-capable chat model via litellm
     - any provider litellm supports (OpenAI, OpenRouter, Ollama, and Mistral
     too via model="mistral/...")."""
+    # Unlike Mistral's OCR endpoint, a vision-chat model only takes images -
+    # render PDF receipts to one first instead of sending PDF bytes labelled
+    # as image/jpeg, which every provider rejects.
+    if is_pdf(image_bytes):
+        rendered = render_pdf_pages_to_image(image_bytes)
+        if rendered is None:
+            app.logger.warning("Could not render PDF receipt for the vision model")
+            return None
+        image_bytes = rendered
+
     base64_image = base64.b64encode(image_bytes).decode("utf-8")
 
     try:
@@ -320,7 +336,7 @@ def _scan_with_litellm(image_bytes: bytes) -> dict[str, Any] | None:
                         {
                             "type": "image_url",
                             "image_url": {
-                                "url": f"data:image/jpeg;base64,{base64_image}"
+                                "url": f"data:{_image_mime_type(image_bytes)};base64,{base64_image}"
                             },
                         },
                     ],
@@ -362,21 +378,17 @@ def _build_result(annotation: dict[str, Any]) -> dict[str, Any]:
 
     summary: dict[str, Any] = annotation.get("summary") or {}
     amount = _parse_float(summary.get("total_amount"))
-    items_sum = sum(item["total_price"] for item in items) if items else None
-    if amount is None:
-        amount = items_sum
+    if amount is None and items:
+        amount = sum(item["total_price"] for item in items)
 
-    amount_mismatch = None
-    if amount is not None and items_sum is not None and abs(amount - items_sum) > 0.01:
-        amount_mismatch = round(amount - items_sum, 2)
-
+    # No mismatch flag here: the app compares the (editable) amount against the
+    # item sum itself, so it stays correct after manual edits too.
     return {
         "items": items,
         "store_name": store_name,
         "store_address": store_address,
         "amount": amount,
         "date": _parse_datetime(annotation.get("date")),
-        "amount_mismatch": amount_mismatch,
         "raw_response": json.dumps(annotation, ensure_ascii=False, indent=2),
     }
 

@@ -7,7 +7,6 @@ class ReceiptScan extends Equatable {
   final String? storeAddress;
   final double? amount;
   final DateTime? date;
-  final double? amountMismatch;
   final String? rawResponse;
   final String? photo;
 
@@ -17,7 +16,6 @@ class ReceiptScan extends Equatable {
     this.storeAddress,
     this.amount,
     this.date,
-    this.amountMismatch,
     this.rawResponse,
     this.photo,
   });
@@ -32,7 +30,6 @@ class ReceiptScan extends Equatable {
         date: map['date'] != null
             ? DateTime.fromMillisecondsSinceEpoch(map['date'], isUtc: true)
             : null,
-        amountMismatch: (map['amount_mismatch'] as num?)?.toDouble(),
         rawResponse: map['raw_response'],
         photo: map['photo'],
       );
@@ -44,7 +41,6 @@ class ReceiptScan extends Equatable {
         storeAddress,
         amount,
         date,
-        amountMismatch,
         rawResponse,
         photo,
       ];

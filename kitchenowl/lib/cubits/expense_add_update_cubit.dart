@@ -36,6 +36,7 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
           paidBy: expense.paidById,
           paidFor: expense.paidFor,
           items: expense.items,
+          receiptMode: expense.items.isNotEmpty,
           excludeFromStatistics: expense.excludeFromStatistics,
           category: expense.category,
           categories: expense.category == null ? const [] : [expense.category!],
@@ -47,6 +48,10 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
     final _state = state;
     if (_state.isValid()) {
       final amount = _state.amount * (_state.isIncome ? -1 : 1);
+      // An empty list clears the items server-side, which is what leaving
+      // receipt mode has to do - otherwise the server would keep splitting by
+      // the stale items and ignore the paid_for factors just edited.
+      final items = _state.receiptMode ? _state.items : const <ExpenseItem>[];
       String? image;
       if (_state.image != null) {
         image = _state.image!.isEmpty
@@ -67,7 +72,7 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
               excludeFromStatistics: _state.excludeFromStatistics,
               paidById: _state.paidBy,
               paidFor: _state.paidFor,
-              items: _state.items,
+              items: items,
               category: _state.category,
             ),
           ),
@@ -84,7 +89,7 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
               excludeFromStatistics: _state.excludeFromStatistics,
               paidById: _state.paidBy,
               paidFor: _state.paidFor,
-              items: _state.items,
+              items: items,
               category: Nullable(_state.category),
             ),
           ),
@@ -184,6 +189,14 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
     }
   }
 
+  /// Switches between splitting by [state.paidFor] factors and splitting by
+  /// [state.items]. The items are kept around either way so that toggling back
+  /// and forth doesn't throw away a scan result - only [saveExpense] decides
+  /// which of the two actually reaches the server.
+  void setReceiptMode(bool receiptMode) {
+    emit(state.copyWith(receiptMode: receiptMode));
+  }
+
   void addItem(ExpenseItem item) {
     emit(state.copyWith(items: List.of(state.items)..add(item)));
   }
@@ -203,10 +216,6 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
     final items = List<ExpenseItem>.of(state.items);
     items.insert(newIndex, items.removeAt(oldIndex));
     emit(state.copyWith(items: items));
-  }
-
-  void clearItems() {
-    emit(state.copyWith(items: const []));
   }
 
   /// A preview of how [state.items] would be split across the household
@@ -236,7 +245,7 @@ class AddUpdateExpenseCubit extends Cubit<AddUpdateExpenseState> {
   /// rounding epsilon). Surfaces both OCR-time inconsistencies on the source
   /// receipt and mistakes introduced by later manual edits.
   double? get itemsAmountMismatch {
-    if (state.items.isEmpty) return null;
+    if (!state.receiptMode || state.items.isEmpty) return null;
     final itemsSum = state.items.fold(0.0, (p, i) => p + i.totalPrice);
     final delta = state.amount - itemsSum;
     return delta.abs() > 0.01 ? delta : null;
@@ -264,6 +273,11 @@ class AddUpdateExpenseState extends Equatable {
   final bool excludeFromStatistics;
   final List<PaidForModel> paidFor;
   final List<ExpenseItem> items;
+
+  /// Whether the expense is split by its [items] (receipt mode) rather than by
+  /// the [paidFor] factors. Set automatically for scanned expenses and
+  /// switchable by hand, see AddUpdateExpenseCubit.setReceiptMode.
+  final bool receiptMode;
   final ExpenseCategory? category;
   final List<ExpenseCategory> categories;
 
@@ -279,6 +293,7 @@ class AddUpdateExpenseState extends Equatable {
     this.category,
     this.paidFor = const [],
     this.items = const [],
+    this.receiptMode = false,
     this.categories = const [],
   });
 
@@ -293,6 +308,7 @@ class AddUpdateExpenseState extends Equatable {
     bool? excludeFromStatistics,
     List<PaidForModel>? paidFor,
     List<ExpenseItem>? items,
+    bool? receiptMode,
     ExpenseCategory? category,
     List<ExpenseCategory>? categories,
   }) =>
@@ -309,6 +325,7 @@ class AddUpdateExpenseState extends Equatable {
         paidBy: paidBy ?? this.paidBy,
         paidFor: paidFor ?? this.paidFor,
         items: items ?? this.items,
+        receiptMode: receiptMode ?? this.receiptMode,
         categories: categories ?? this.categories,
       );
 
@@ -326,12 +343,15 @@ class AddUpdateExpenseState extends Equatable {
         paidBy: paidBy,
         paidFor: paidFor,
         items: items,
+        receiptMode: receiptMode,
         excludeFromStatistics: excludeFromStatistics,
         categories: categories ?? this.categories,
       );
 
   bool isValid() =>
-      name.isNotEmpty && amount != 0 && (items.isNotEmpty || paidFor.isNotEmpty);
+      name.isNotEmpty &&
+      amount != 0 &&
+      (receiptMode ? items.isNotEmpty : paidFor.isNotEmpty);
 
   @override
   List<Object?> get props => [
@@ -347,5 +367,6 @@ class AddUpdateExpenseState extends Equatable {
         categories,
         paidFor,
         items,
+        receiptMode,
       ];
 }

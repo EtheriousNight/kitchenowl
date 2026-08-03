@@ -32,35 +32,53 @@ expense = Blueprint("expense", __name__)
 expenseHousehold = Blueprint("expense", __name__)
 
 
-def _replace_expense_items(
+def _sync_expense_items(
     expense: Expense, items_args: list[dict[str, Any]], household_id: int
 ) -> list[ExpenseItem]:
-    """Replace all ExpenseItem rows of the expense with the ones described by
-    items_args. Returns the newly created ExpenseItem instances."""
+    """Bring the ExpenseItem rows of the expense in line with items_args and
+    return them in the given order.
+
+    Items carrying an id are updated in place instead of being recreated, so
+    editing an expense keeps its item rows addressable. position mirrors the
+    order of items_args, which is what the client's drag-and-drop reordering
+    produces - relying on the ids to come out in that order only worked by
+    accident of auto-increment."""
+    existing = {item.id: item for item in expense.items}
+    kept: set[int] = set()
     for item_data in items_args:
         assigned_to_id = item_data.get("assigned_to_id")
         if assigned_to_id is not None and not HouseholdMember.find_by_ids(
             household_id, assigned_to_id
         ):
             raise InvalidUsage("assigned_to_id is not a member of this household")
+        item_id = item_data.get("id")
+        if item_id is not None:
+            # Without this an id from another expense would let the caller
+            # rewrite rows they don't own.
+            if item_id not in existing:
+                raise InvalidUsage("id is not an item of this expense")
+            kept.add(item_id)
 
-    for item in list(expense.items):
-        item.delete()
-    new_items: list[ExpenseItem] = []
-    for item_data in items_args:
-        item = ExpenseItem(
-            name=item_data["name"],
-            quantity=item_data["quantity"],
-            unit=item_data.get("unit"),
-            unit_price=item_data["unit_price"],
-            total_price=item_data["total_price"],
-            assigned_to_id=item_data.get("assigned_to_id"),
-            warning=item_data.get("warning"),
-        )
+    for item_id, item in existing.items():
+        if item_id not in kept:
+            item.delete()
+
+    items: list[ExpenseItem] = []
+    for position, item_data in enumerate(items_args):
+        item_id = item_data.get("id")
+        item = existing[item_id] if item_id is not None else ExpenseItem()
+        item.name = item_data["name"]
+        item.quantity = item_data["quantity"]
+        item.unit = item_data.get("unit")
+        item.unit_price = item_data["unit_price"]
+        item.total_price = item_data["total_price"]
+        item.assigned_to_id = item_data.get("assigned_to_id")
+        item.warning = item_data.get("warning")
+        item.position = position
         item.expense = expense
         item.save()
-        new_items.append(item)
-    return new_items
+        items.append(item)
+    return items
 
 
 def _compute_paid_for_factors_from_items(
@@ -69,7 +87,12 @@ def _compute_paid_for_factors_from_items(
     """Compute the per-member ExpensePaidFor.factor (cents owed) implied by the
     given items. Items without an assigned_to_id are split evenly across all
     current household members; items assigned to a member that is no longer
-    part of the household are ignored."""
+    part of the household are ignored.
+
+    For an expense with items these factors are absolute cents, not relative
+    shares - see recalculateBalances(). That is what makes negative positions
+    (deposit returns, discounts) work: they lower the assignee's share instead
+    of being dropped."""
     member_ids = {m.user_id for m in HouseholdMember.find_by_household(household_id)}
     owed: dict[int, float] = {}
     for item in items:
@@ -82,9 +105,8 @@ def _compute_paid_for_factors_from_items(
             share = item.total_price / len(member_ids)
             for user_id in member_ids:
                 owed[user_id] = owed.get(user_id, 0) + share
-    return {
-        user_id: round(amount * 100) for user_id, amount in owed.items() if amount > 0
-    }
+    factors = {user_id: round(amount * 100) for user_id, amount in owed.items()}
+    return {user_id: cents for user_id, cents in factors.items() if cents != 0}
 
 
 def _replace_paid_for_with_factors(expense: Expense, factors: dict[int, int]):
@@ -179,6 +201,10 @@ def addExpense(args, household_id):
     member = HouseholdMember.find_by_ids(household_id, args["paid_by"]["id"])
     if not member:
         raise NotFoundRequest()
+    # Either of the two describes how the amount is distributed - items take
+    # precedence, but without both there is nothing to split.
+    if not args.get("items") and not args.get("paid_for"):
+        raise InvalidUsage("Either items or paid_for is required")
     expense = Expense()
     expense.name = args["name"]
     expense.amount = args["amount"]
@@ -199,15 +225,22 @@ def addExpense(args, household_id):
         expense.exclude_from_statistics = args["exclude_from_statistics"]
     expense.paid_by_id = member.user_id
     expense.save()
-    member.expense_balance = (member.expense_balance or 0) + expense.amount
-    member.save()
-    if "items" in args:
-        new_items = _replace_expense_items(expense, args["items"], household_id)
-        factors = _compute_paid_for_factors_from_items(new_items, household_id)
-        if factors:
-            _replace_paid_for_with_factors(expense, factors)
+    # An explicitly empty item list means "this expense has no items" and has
+    # to fall back to the paid_for split, otherwise clearing the items of an
+    # expense would leave it with no way to distribute the amount at all.
+    new_items = (
+        _sync_expense_items(expense, args["items"], household_id)
+        if "items" in args
+        else []
+    )
+    if new_items:
+        _replace_paid_for_with_factors(
+            expense, _compute_paid_for_factors_from_items(new_items, household_id)
+        )
         recalculateBalances(household_id)
     else:
+        member.expense_balance = (member.expense_balance or 0) + expense.amount
+        member.save()
         factor_sum = 0
         for user_data in args["paid_for"]:
             if HouseholdMember.find_by_ids(household_id, user_data["id"]):
@@ -264,11 +297,16 @@ def updateExpense(args, id):  # noqa: C901
         if member:
             expense.paid_by_id = member.user_id
     expense.save()
-    if "items" in args:
-        new_items = _replace_expense_items(expense, args["items"], expense.household_id)
-        factors = _compute_paid_for_factors_from_items(new_items, expense.household_id)
-        if factors:
-            _replace_paid_for_with_factors(expense, factors)
+    new_items = (
+        _sync_expense_items(expense, args["items"], expense.household_id)
+        if "items" in args
+        else []
+    )
+    if new_items:
+        _replace_paid_for_with_factors(
+            expense,
+            _compute_paid_for_factors_from_items(new_items, expense.household_id),
+        )
     elif "paid_for" in args:
         for con in expense.paid_for:
             user_ids = [e["id"] for e in args["paid_for"]]

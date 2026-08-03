@@ -67,6 +67,9 @@ class ExpenseItem extends Model {
 
   @override
   Map<String, dynamic> toJson() => {
+        // Lets the server update this item's row in place instead of dropping
+        // and recreating it on every save.
+        if (id != null) "id": id,
         "name": name,
         "quantity": quantity,
         if (unit != null) "unit": unit,

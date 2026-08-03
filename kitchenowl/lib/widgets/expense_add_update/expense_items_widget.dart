@@ -47,19 +47,20 @@ class ExpenseItemsWidget extends StatefulWidget {
 }
 
 class _ExpenseItemsWidgetState extends State<ExpenseItemsWidget> {
-  late List<Key> _rowKeys;
+  final List<Key> _rowKeys = [];
 
-  @override
-  void initState() {
-    super.initState();
-    _rowKeys = List.generate(
-      widget.cubit.state.items.length,
-      (_) => UniqueKey(),
-    );
+  // The cubit owns the item list and can change it without going through this
+  // widget (a scan result arriving, a form reset, ...), so the keys are grown
+  // on demand instead of being kept in lockstep - otherwise the next build
+  // after such a change indexes past the end of the list.
+  Key _keyFor(int index) {
+    while (_rowKeys.length <= index) {
+      _rowKeys.add(UniqueKey());
+    }
+    return _rowKeys[index];
   }
 
   void _addItem() {
-    setState(() => _rowKeys.add(UniqueKey()));
     widget.cubit.addItem(const ExpenseItem(
       name: "",
       quantity: 1,
@@ -70,12 +71,16 @@ class _ExpenseItemsWidgetState extends State<ExpenseItemsWidget> {
   }
 
   void _removeItemAt(int index) {
-    setState(() => _rowKeys.removeAt(index));
+    if (index < _rowKeys.length) {
+      setState(() => _rowKeys.removeAt(index));
+    }
     widget.cubit.removeItemAt(index);
   }
 
   void _reorderItem(int oldIndex, int newIndex) {
-    setState(() => _rowKeys.insert(newIndex, _rowKeys.removeAt(oldIndex)));
+    if (oldIndex < _rowKeys.length && newIndex < _rowKeys.length) {
+      setState(() => _rowKeys.insert(newIndex, _rowKeys.removeAt(oldIndex)));
+    }
     widget.cubit.reorderItemAt(oldIndex, newIndex);
   }
 
@@ -126,7 +131,7 @@ class _ExpenseItemsWidgetState extends State<ExpenseItemsWidget> {
             children: [
               for (int i = 0; i < state.items.length; i++)
                 _ExpenseItemRow(
-                  key: _rowKeys[i],
+                  key: _keyFor(i),
                   item: state.items[i],
                   household: widget.household,
                   locale: widget.locale,
@@ -166,6 +171,14 @@ class _ExpenseItemRow extends StatefulWidget {
   State<_ExpenseItemRow> createState() => _ExpenseItemRowState();
 }
 
+// "2" instead of "2.0" for the common whole-number case. Deliberately not
+// localized: the field is parsed back with double.tryParse, which only accepts
+// a decimal point.
+String _formatQuantity(double quantity) =>
+    quantity == quantity.roundToDouble() && quantity.abs() < 1e15
+        ? quantity.toStringAsFixed(0)
+        : quantity.toString();
+
 class _ExpenseItemRowState extends State<_ExpenseItemRow> {
   late final TextEditingController nameController;
   late final TextEditingController quantityController;
@@ -176,7 +189,7 @@ class _ExpenseItemRowState extends State<_ExpenseItemRow> {
     super.initState();
     nameController = TextEditingController(text: widget.item.name);
     quantityController =
-        TextEditingController(text: widget.item.quantity.toString());
+        TextEditingController(text: _formatQuantity(widget.item.quantity));
     unitPriceController = TextEditingController(
       text: widget.item.unitPrice.toStringAsFixed(2),
     );
@@ -255,10 +268,11 @@ class _ExpenseItemRowState extends State<_ExpenseItemRow> {
                       Expanded(
                         child: Text(
                           widget.item.warning!,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: Colors.amber.shade900,
-                                fontWeight: FontWeight.bold,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: Colors.amber.shade900,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                         ),
                       ),
                       TextButton.icon(
@@ -267,7 +281,8 @@ class _ExpenseItemRowState extends State<_ExpenseItemRow> {
                         ),
                         icon: const Icon(Icons.check, size: 18),
                         label: Text(
-                          AppLocalizations.of(context)!.expenseItemWarningDismiss,
+                          AppLocalizations.of(context)!
+                              .expenseItemWarningDismiss,
                         ),
                         style: TextButton.styleFrom(
                           foregroundColor: Colors.amber.shade900,
@@ -284,7 +299,8 @@ class _ExpenseItemRowState extends State<_ExpenseItemRow> {
                     controller: quantityController,
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
-                      labelText: AppLocalizations.of(context)!.expenseItemQuantity,
+                      labelText:
+                          AppLocalizations.of(context)!.expenseItemQuantity,
                     ),
                     onChanged: (v) {
                       final quantity = double.tryParse(v) ?? 0;

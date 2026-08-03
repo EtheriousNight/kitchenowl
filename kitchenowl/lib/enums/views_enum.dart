@@ -97,7 +97,7 @@ enum ViewsEnum {
         return !BlocProvider.of<AuthCubit>(context, listen: true)
                 .state
                 .isOffline
-            ? ExpenseCreateFab()
+            ? const ExpenseCreateFab()
             : null;
       case ViewsEnum.items:
         return App.settings.shoppingListTapToRemove

@@ -1,14 +1,19 @@
+import base64
+import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+from PIL import Image
 
 from app.service import receipt_scanning
 
 
 def _epoch_ms(*args) -> int:
-    return int(datetime(*args, tzinfo=timezone.utc).timestamp() * 1000)
+    """A receipt prints no timezone, so a naive value is read in the server's
+    local zone - which is exactly what a naive datetime.timestamp() does."""
+    return int(datetime(*args).timestamp() * 1000)  # noqa: DTZ001
 
 
 @pytest.mark.parametrize(
@@ -159,7 +164,9 @@ def test_scan_receipt_extracts_store_address_and_date(monkeypatch):
     assert "Test Store" in result["raw_response"]
 
 
-def test_scan_receipt_flags_amount_mismatch(monkeypatch):
+def test_scan_receipt_prefers_the_printed_total_over_the_item_sum(monkeypatch):
+    """The receipt total is authoritative even when the recognized items don't
+    add up to it - the app flags the difference itself."""
     _use_litellm(monkeypatch)
     annotation = _annotation(summary={"total_items": "1", "total_amount": "5,0"})
     with patch(
@@ -170,19 +177,19 @@ def test_scan_receipt_flags_amount_mismatch(monkeypatch):
 
     assert result is not None
     assert result["amount"] == 5.0
-    assert result["amount_mismatch"] == 2.0
 
 
-def test_scan_receipt_no_mismatch_when_totals_match(monkeypatch):
+def test_scan_receipt_falls_back_to_the_item_sum_without_a_printed_total(monkeypatch):
     _use_litellm(monkeypatch)
+    annotation = _annotation(summary={"total_items": "1", "total_amount": ""})
     with patch(
         "app.service.receipt_scanning.completion",
-        return_value=_mock_completion_response(_annotation()),
+        return_value=_mock_completion_response(annotation),
     ):
         result = receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert result is not None
-    assert result["amount_mismatch"] is None
+    assert result["amount"] == 3.0
 
 
 def test_scan_receipt_missing_date_is_none(monkeypatch):
@@ -249,6 +256,65 @@ def test_scan_receipt_does_not_pass_mistral_key_for_other_litellm_providers(
         receipt_scanning.scanReceipt(b"fake-bytes")
 
     assert mocked_completion.call_args.kwargs["api_key"] is None
+
+
+def test_scan_receipt_labels_the_data_url_with_the_actual_image_type(monkeypatch):
+    _use_litellm(monkeypatch, model="gpt-4o")
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), "white").save(buf, format="PNG")
+    with patch(
+        "app.service.receipt_scanning.completion",
+        return_value=_mock_completion_response(_annotation()),
+    ) as mocked_completion:
+        receipt_scanning.scanReceipt(buf.getvalue())
+
+    sent_url = mocked_completion.call_args.kwargs["messages"][0]["content"][1][
+        "image_url"
+    ]["url"]
+    assert sent_url.startswith("data:image/png;base64,")
+
+
+def test_scan_receipt_renders_pdf_before_sending_it_to_a_vision_model(monkeypatch):
+    """A vision-chat model only takes images - the PDF has to be rasterized
+    first instead of being sent as image/jpeg-labelled PDF bytes."""
+    _use_litellm(monkeypatch, model="gpt-4o")
+    pdf_bytes = b"%PDF-fake"
+    with (
+        patch(
+            "app.service.receipt_scanning.render_pdf_pages_to_image",
+            return_value=b"\xff\xd8\xff-jpeg",
+        ) as mocked_render,
+        patch(
+            "app.service.receipt_scanning.completion",
+            return_value=_mock_completion_response(_annotation()),
+        ) as mocked_completion,
+    ):
+        result = receipt_scanning.scanReceipt(pdf_bytes)
+
+    assert result is not None
+    mocked_render.assert_called_once_with(pdf_bytes)
+    sent_url = mocked_completion.call_args.kwargs["messages"][0]["content"][1][
+        "image_url"
+    ]["url"]
+    assert sent_url == "data:image/jpeg;base64," + base64.b64encode(
+        b"\xff\xd8\xff-jpeg"
+    ).decode("utf-8")
+
+
+def test_scan_receipt_returns_none_when_pdf_cannot_be_rendered_for_vision_model(
+    monkeypatch,
+):
+    _use_litellm(monkeypatch, model="gpt-4o")
+    with (
+        patch(
+            "app.service.receipt_scanning.render_pdf_pages_to_image",
+            return_value=None,
+        ),
+        patch("app.service.receipt_scanning.completion") as mocked_completion,
+    ):
+        assert receipt_scanning.scanReceipt(b"%PDF-broken") is None
+
+    mocked_completion.assert_not_called()
 
 
 # --- Mistral dedicated OCR endpoint path specifics ---

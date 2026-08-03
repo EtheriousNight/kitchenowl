@@ -19,7 +19,6 @@ class AddUpdateExpensePage extends StatefulWidget {
   final Household household;
   final Expense? expense;
   final Map<String, Expense?>? suggestedNames;
-  final String? scanStoreAddress;
   final String? scanRawResponse;
 
   AddUpdateExpensePage({
@@ -27,7 +26,6 @@ class AddUpdateExpensePage extends StatefulWidget {
     this.expense,
     required this.household,
     this.suggestedNames,
-    this.scanStoreAddress,
     this.scanRawResponse,
   }) : assert(household.member != null);
 
@@ -96,7 +94,8 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                 context: context,
                 builder: (context) => AlertDialog(
                   title: Text(
-                    AppLocalizations.of(context)!.expenseItemScanRawResponseTitle,
+                    AppLocalizations.of(context)!
+                        .expenseItemScanRawResponseTitle,
                   ),
                   content: SizedBox(
                     width: double.maxFinite,
@@ -208,12 +207,8 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                           ),
                         ),
                       ),
-                      if ((widget.scanStoreAddress ??
-                              widget.expense?.storeAddress) !=
-                          null &&
-                          (widget.scanStoreAddress ??
-                                  widget.expense?.storeAddress)!
-                              .isNotEmpty) ...[
+                      if (widget.expense?.storeAddress?.isNotEmpty ??
+                          false) ...[
                         const SizedBox(height: 8),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,8 +217,7 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                             const SizedBox(width: 4),
                             Expanded(
                               child: Text(
-                                (widget.scanStoreAddress ??
-                                    widget.expense?.storeAddress)!,
+                                widget.expense!.storeAddress!,
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
                             ),
@@ -240,7 +234,7 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                           border: const OutlineInputBorder(
                             borderRadius: BorderRadius.all(Radius.circular(14)),
                           ),
-                          labelText: AppLocalizations.of(context)!.expenseNotes,
+                          labelText: AppLocalizations.of(context)!.description,
                           hintText:
                               AppLocalizations.of(context)!.writeMarkdownHere,
                         ),
@@ -328,7 +322,8 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                         bloc: cubit,
                         buildWhen: (previous, current) =>
                             previous.items != current.items ||
-                            previous.amount != current.amount,
+                            previous.amount != current.amount ||
+                            previous.receiptMode != current.receiptMode,
                         builder: (context, state) {
                           final mismatch = cubit.itemsAmountMismatch;
                           if (mismatch == null) return const SizedBox.shrink();
@@ -524,21 +519,53 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      // Splitting by receipt items used to be reachable only by
+                      // scanning one - a manually created expense had no way
+                      // into the item editor at all.
                       BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
                         bloc: cubit,
                         buildWhen: (previous, current) =>
                             previous.isIncome != current.isIncome ||
-                            previous.items != current.items,
-                        builder: (context, state) => state.items.isEmpty
-                            ? Text(
+                            previous.receiptMode != current.receiptMode,
+                        builder: (context, state) => Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SegmentedButton<bool>(
+                              segments: [
+                                ButtonSegment(
+                                  value: false,
+                                  icon: const Icon(Icons.groups_rounded),
+                                  label: Text(
+                                    AppLocalizations.of(context)!
+                                        .expenseModeNormal,
+                                  ),
+                                ),
+                                ButtonSegment(
+                                  value: true,
+                                  icon: const Icon(Icons.receipt_long_rounded),
+                                  label: Text(
+                                    AppLocalizations.of(context)!
+                                        .expenseModeReceipt,
+                                  ),
+                                ),
+                              ],
+                              selected: {state.receiptMode},
+                              onSelectionChanged: (selection) =>
+                                  cubit.setReceiptMode(selection.first),
+                            ),
+                            const SizedBox(height: 8),
+                            if (!state.receiptMode)
+                              Text(
                                 state.isIncome
                                     ? AppLocalizations.of(context)!
                                         .expenseReceivedFor
                                     : AppLocalizations.of(context)!
                                         .expensePaidFor,
                                 style: Theme.of(context).textTheme.bodySmall,
-                              )
-                            : const SizedBox.shrink(),
+                              ),
+                          ],
+                        ),
                       ),
                       const Divider(),
                     ],
@@ -546,12 +573,18 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                 ),
               ),
               SliverToBoxAdapter(
-                child: BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
+                child:
+                    BlocBuilder<AddUpdateExpenseCubit, AddUpdateExpenseState>(
                   bloc: cubit,
                   buildWhen: (previous, current) =>
-                      previous.items != current.items,
-                  builder: (context, state) => state.items.isEmpty
-                      ? Column(
+                      previous.receiptMode != current.receiptMode,
+                  builder: (context, state) => state.receiptMode
+                      ? ExpenseItemsWidget(
+                          cubit: cubit,
+                          household: widget.household,
+                          locale: widget.household.language,
+                        )
+                      : Column(
                           children: [
                             for (final member
                                 in widget.household.member ?? const [])
@@ -561,11 +594,6 @@ class _AddUpdateExpensePageState extends State<AddUpdateExpensePage> {
                                 locale: widget.household.language,
                               ),
                           ],
-                        )
-                      : ExpenseItemsWidget(
-                          cubit: cubit,
-                          household: widget.household,
-                          locale: widget.household.language,
                         ),
                 ),
               ),

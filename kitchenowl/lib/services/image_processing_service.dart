@@ -4,8 +4,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:flutter_doc_scanner/flutter_doc_scanner.dart';
-import 'package:http/http.dart' as http;
 import 'package:kitchenowl/helpers/named_bytearray.dart';
+import 'package:kitchenowl/services/api/api_service.dart';
 
 class ImageProcessingService {
   // Receipts often have small print - only downscale photos that exceed this
@@ -13,15 +13,13 @@ class ImageProcessingService {
   // reliably. Below this, the original resolution is kept untouched.
   static const int _maxOcrWidth = 2000;
 
-  // Default downscale width for generic image selection (avatars, household
-  // images, ...) picked via the system file picker - roughly matches what
-  // image_picker already applies on mobile (maxWidth: 2048).
-  static const int _maxGenericImageWidth = 2048;
-
   // Receipts can also be uploaded as native PDFs (e.g. e-mailed invoices) -
   // the OCR provider reads those directly, so they bypass the raster
   // resize/JPEG re-encode pipeline entirely.
-  static const List<String> _receiptFileExtensions = [
+  //
+  // Only used when the server doesn't advertise its own list (older backends,
+  // see _receiptFileExtensions).
+  static const List<String> _fallbackReceiptFileExtensions = [
     'jpg',
     'jpeg',
     'png',
@@ -30,13 +28,29 @@ class ImageProcessingService {
     'pdf',
   ];
 
+  // The authoritative list lives in the backend (RECEIPT_FILE_EXTENSIONS in
+  // receipt_scan_controller.py) and is served via the health endpoint, so
+  // offering a format the server rejects can't drift in silently.
+  static List<String> get _receiptFileExtensions {
+    final advertised =
+        ApiService.getInstance().serverInfoMap?['receipt_file_extensions'];
+    if (advertised is! List || advertised.isEmpty) {
+      return _fallbackReceiptFileExtensions;
+    }
+    return advertised.map((e) => e.toString()).toList();
+  }
+
   static bool _isPdf(Uint8List bytes) =>
-      bytes.length >= 5 &&
-      String.fromCharCodes(bytes.sublist(0, 5)) == '%PDF-';
+      bytes.length >= 5 && String.fromCharCodes(bytes.sublist(0, 5)) == '%PDF-';
 
   // Decodes bytes and re-encodes as JPEG, downscaling first if the image is
-  // wider than maxWidth.
-  static Uint8List? _resizeAndEncodeJpg(Uint8List bytes, int maxWidth) {
+  // wider than maxWidth. Runs on a background isolate via compute(): decoding
+  // and re-encoding a multi-megapixel photo blocks the UI thread for seconds,
+  // which would keep the caller's progress dialog from ever painting.
+  static Uint8List? _resizeAndEncodeJpg(
+    ({Uint8List bytes, int maxWidth}) args,
+  ) {
+    final (:bytes, :maxWidth) = args;
     final img.Image? originalImage = img.decodeImage(bytes);
     if (originalImage == null) return null;
 
@@ -88,25 +102,15 @@ class ImageProcessingService {
     return _processImage(raw.bytes, 'receipt.jpg', _maxOcrWidth);
   }
 
-  /// Picks an image via the system file picker and downscales it if it
-  /// exceeds [maxWidth]. Shared by receipt scanning and generic image
-  /// selection (see select_file.dart) so there's a single pick+downscale
-  /// code path instead of two near-duplicate implementations.
-  static Future<NamedByteArray?> pickAndProcessFile({
-    String? filename,
-    int maxWidth = _maxGenericImageWidth,
-  }) async {
-    final raw = await _pickRawFile();
-    if (raw == null) return null;
-    return _processImage(raw.bytes, filename ?? raw.name, maxWidth);
-  }
-
-  static NamedByteArray? _processImage(
+  static Future<NamedByteArray?> _processImage(
     Uint8List bytes,
     String filename,
     int maxWidth,
-  ) {
-    final processed = _resizeAndEncodeJpg(bytes, maxWidth);
+  ) async {
+    final processed = await compute(
+      _resizeAndEncodeJpg,
+      (bytes: bytes, maxWidth: maxWidth),
+    );
     if (processed == null) return null;
     return NamedByteArray(filename, processed);
   }
@@ -136,7 +140,8 @@ class ImageProcessingService {
 
   static Future<Uint8List?> _pickRawBytesFromDocScanner() async {
     try {
-      final scanned = await FlutterDocScanner().getScannedDocumentAsImages(page: 1);
+      final scanned =
+          await FlutterDocScanner().getScannedDocumentAsImages(page: 1);
 
       if (scanned == null || scanned.images.isEmpty) {
         if (kDebugMode) {
@@ -152,7 +157,6 @@ class ImageProcessingService {
         return null;
       }
 
-      // Step 2: Try to treat as a local file path
       String? localPath;
       if (imageUriStr.startsWith('file://')) {
         localPath = imageUriStr.replaceFirst('file://', '');
@@ -171,38 +175,18 @@ class ImageProcessingService {
             }
             return null;
           }
-        } else {
-          if (kDebugMode) {
-            debugPrint('Local image file does not exist at path: $localPath');
-          }
-          // continue to try other schemes (e.g., http)
         }
+        if (kDebugMode) {
+          debugPrint('Local image file does not exist at path: $localPath');
+        }
+        return null;
       }
 
-      // Step 3: Handle http/https URIs
-      if (imageUriStr.startsWith('http://') || imageUriStr.startsWith('https://')) {
-        try {
-          final response = await http.get(Uri.parse(imageUriStr));
-          if (response.statusCode == 200) {
-            return response.bodyBytes;
-          } else {
-            if (kDebugMode) {
-              debugPrint('HTTP request failed with status ${response.statusCode} for $imageUriStr');
-            }
-            return null;
-          }
-        } catch (e) {
-          if (kDebugMode) {
-            debugPrint('Failed to fetch image from network: $e');
-          }
-          return null;
-        }
-      }
-
-      // Step 4: Unsupported scheme (e.g., content://) or unknown format
+      // Unsupported scheme (e.g., content://) or unknown format
       if (kDebugMode) {
         debugPrint('Unsupported or unknown imageUri scheme: $imageUriStr');
-        debugPrint('If this is a content:// URI (Android), consider adding platform-specific handling to resolve content URIs to bytes.');
+        debugPrint(
+            'If this is a content:// URI (Android), consider adding platform-specific handling to resolve content URIs to bytes.');
       }
     } catch (e) {
       if (kDebugMode) {

@@ -1,4 +1,4 @@
-from typing import Self, TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast
 from app import db
 from sqlalchemy.orm import Mapped
 
@@ -26,6 +26,10 @@ class ExpenseItem(Model):
         db.Integer, db.ForeignKey("user.id"), nullable=True
     )
     warning: Mapped[str | None] = db.Column(db.String())
+    # Explicit ordering: item rows survive an update now (see
+    # _sync_expense_items), so their ids no longer happen to reflect the order
+    # the user dragged them into.
+    position: Mapped[int] = db.Column(db.Integer, nullable=False, default=0)
 
     expense: Mapped["Expense"] = cast(
         Mapped["Expense"],
@@ -34,11 +38,3 @@ class ExpenseItem(Model):
             back_populates="items",
         ),
     )
-
-    @classmethod
-    def find_by_ids(cls, expense_id: int, id: int) -> Self | None:
-        return cls.query.filter(cls.expense_id == expense_id, cls.id == id).first()
-
-    @classmethod
-    def all_from_expense(cls, expense_id: int) -> list[Self]:
-        return cls.query.filter(cls.expense_id == expense_id).order_by(cls.id).all()

@@ -1,6 +1,7 @@
 import io
 from unittest.mock import patch
 
+from app.controller.expense.receipt_scan_controller import RECEIPT_FILE_EXTENSIONS
 from app.service import receipt_scanning
 
 
@@ -28,7 +29,6 @@ def test_scan_receipt_success(user_client_with_household, household_id, monkeypa
         "store_address": "Musterstraße 1, 12345 Musterstadt",
         "amount": 3.0,
         "date": 1709649120000,
-        "amount_mismatch": None,
         "raw_response": "{}",
     }
     saved_file = type("SavedFile", (), {"filename": "fake-uuid.jpg"})()
@@ -64,7 +64,6 @@ def test_scan_receipt_photo_persist_failure_is_non_fatal(
         "store_address": None,
         "amount": 0.0,
         "date": None,
-        "amount_mismatch": None,
         "raw_response": "{}",
     }
     with (
@@ -109,6 +108,22 @@ def test_scan_receipt_disallowed_extension(
         filename="receipt.exe",
     )
     assert response.status_code == 400
+
+
+def test_scan_receipt_rejects_uploads_no_provider_can_read(
+    user_client_with_household, household_id, monkeypatch
+):
+    """Generally allowed for uploads, but pointless (and billable) to scan."""
+    monkeypatch.setattr(
+        receipt_scanning, "VISION_LLM_MODEL", "mistral/pixtral-large-latest"
+    )
+    for filename in ("receipt.txt", "receipt.jxl"):
+        response = _upload_file(
+            user_client_with_household,
+            f"/api/household/{household_id}/expense/scan-receipt",
+            filename=filename,
+        )
+        assert response.status_code == 400, filename
 
 
 def test_scan_receipt_extraction_failure(
@@ -232,3 +247,13 @@ def test_scan_receipt_forbidden_not_member(
         client, f"/api/household/{household_id}/expense/scan-receipt"
     )
     assert response.status_code == 403
+
+
+def test_health_advertises_the_accepted_receipt_file_extensions(client):
+    """The app builds its file picker filter from this instead of keeping a
+    second copy of the list (see image_processing_service.dart)."""
+    response = client.get("/api/health/8M4F88S8ooi4sMbLBfkkV7ctWwgibW6V")
+    assert response.status_code == 200
+    assert response.get_json()["receipt_file_extensions"] == sorted(
+        RECEIPT_FILE_EXTENSIONS
+    )

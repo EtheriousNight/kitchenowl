@@ -40,6 +40,7 @@ void main() {
     final cubit = AddUpdateExpenseCubit.forTesting(handler, household);
     cubit.setName("Groceries");
     cubit.setAmount(12.5);
+    cubit.setReceiptMode(true);
     cubit.addItem(item);
 
     await cubit.saveExpense();
@@ -49,6 +50,51 @@ void main() {
     expect(transaction.household, household);
     expect(transaction.expense.name, "Groceries");
     expect(transaction.expense.amount, 12.5);
+    expect(transaction.expense.items, [item]);
+  });
+
+  test("leaving receipt mode keeps the items locally but doesn't send them",
+      () async {
+    final handler = RecordingTransactionHandler();
+    const existing = Expense(
+      id: 42,
+      name: "Groceries",
+      amount: 5,
+      paidById: 1,
+      paidFor: [PaidForModel(userId: 1, factor: 1)],
+      items: [item],
+    );
+    final cubit =
+        AddUpdateExpenseCubit.forTesting(handler, household, existing);
+    expect(cubit.state.receiptMode, isTrue);
+
+    cubit.setReceiptMode(false);
+    await cubit.saveExpense();
+
+    // Still around in case the user switches back, but an empty list is what
+    // reaches the server so it stops splitting by the stale items.
+    expect(cubit.state.items, [item]);
+    final transaction = handler.transactions.single as TransactionExpenseUpdate;
+    expect(transaction.expense.items, isEmpty);
+  });
+
+  test("receipt mode without items is invalid even when paidFor is set",
+      () async {
+    final handler = RecordingTransactionHandler();
+    const existing = Expense(
+      id: 42,
+      name: "Groceries",
+      amount: 5,
+      paidById: 1,
+      paidFor: [PaidForModel(userId: 1, factor: 1)],
+    );
+    final cubit =
+        AddUpdateExpenseCubit.forTesting(handler, household, existing);
+    cubit.setReceiptMode(true);
+
+    await cubit.saveExpense();
+
+    expect(handler.transactions, isEmpty);
   });
 
   test("saveExpense() updates an existing expense via TransactionExpenseUpdate",
@@ -61,14 +107,14 @@ void main() {
       paidById: 1,
       items: [item],
     );
-    final cubit = AddUpdateExpenseCubit.forTesting(handler, household, existing);
+    final cubit =
+        AddUpdateExpenseCubit.forTesting(handler, household, existing);
     cubit.setName("New name");
 
     await cubit.saveExpense();
 
     expect(handler.transactions, hasLength(1));
-    final transaction =
-        handler.transactions.single as TransactionExpenseUpdate;
+    final transaction = handler.transactions.single as TransactionExpenseUpdate;
     expect(transaction.expense.id, 42);
     expect(transaction.expense.name, "New name");
   });
@@ -83,11 +129,13 @@ void main() {
     expect(handler.transactions, isEmpty);
   });
 
-  test("deleteExpense() removes an existing expense via TransactionExpenseRemove",
+  test(
+      "deleteExpense() removes an existing expense via TransactionExpenseRemove",
       () async {
     final handler = RecordingTransactionHandler();
     const existing = Expense(id: 7, name: "To delete", amount: 5, paidById: 1);
-    final cubit = AddUpdateExpenseCubit.forTesting(handler, household, existing);
+    final cubit =
+        AddUpdateExpenseCubit.forTesting(handler, household, existing);
 
     final result = await cubit.deleteExpense();
 

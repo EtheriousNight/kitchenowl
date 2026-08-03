@@ -129,7 +129,10 @@ class Expense extends Model {
       "date": date!.toUtc().millisecondsSinceEpoch,
       "paid_by": {"id": paidById},
       "paid_for": paidFor.map((e) => e.toJson()).toList(),
-      if (items.isNotEmpty) "items": items.map((e) => e.toJson()).toList(),
+      // Always sent, including when empty: an omitted key would make the
+      // server keep the previously stored items, so items could never be
+      // removed again. An empty list falls back to the paid_for split.
+      "items": items.map((e) => e.toJson()).toList(),
     };
   }
 

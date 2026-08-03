@@ -8,22 +8,20 @@ import 'package:kitchenowl/enums/update_enum.dart';
 import 'package:kitchenowl/helpers/named_bytearray.dart';
 import 'package:kitchenowl/kitchenowl.dart';
 import 'package:kitchenowl/models/expense.dart';
+import 'package:kitchenowl/models/household.dart';
+import 'package:kitchenowl/models/receipt_scan.dart';
 import 'package:kitchenowl/pages/expense_add_update_page.dart';
 import 'package:kitchenowl/services/api/api_service.dart';
 import 'package:kitchenowl/services/image_processing_service.dart';
 
 class ExpenseCreateFab extends StatefulWidget {
-  const ExpenseCreateFab({
-    super.key,
-  });
+  const ExpenseCreateFab({super.key});
 
   @override
   State<ExpenseCreateFab> createState() => _ExpenseCreateFabState();
 }
 
 class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
-  final _fabKey = GlobalKey<ExpandableFabState>();
-
   // Guards against a second tap opening a second camera/file picker while the
   // first one is still on screen (the loading dialog only covers the network
   // request that follows, not the picker itself).
@@ -70,55 +68,82 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
     );
     bool dialogShown = false;
 
-    final NamedByteArray? file = await pickImage(
-      onImagePicked: () {
-        if (!context.mounted) return;
-        dialogShown = true;
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => Center(
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 16),
-                    ValueListenableBuilder<String>(
-                      valueListenable: statusText,
-                      builder: (context, value, _) => Text(value),
-                    ),
-                  ],
+    // Closing has to happen on every exit path - the dialog is not
+    // dismissible, so an exception escaping the scan would lock the app.
+    void closeDialog() {
+      if (!dialogShown) return;
+      dialogShown = false;
+      if (context.mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
+    try {
+      final NamedByteArray? file = await pickImage(
+        onImagePicked: () {
+          if (!context.mounted) return;
+          dialogShown = true;
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => Center(
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(),
+                      const SizedBox(height: 16),
+                      ValueListenableBuilder<String>(
+                        valueListenable: statusText,
+                        builder: (context, value, _) => Text(value),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      },
-    );
-    if (!context.mounted) return;
+          );
+        },
+      );
 
-    if (file == null) {
-      if (dialogShown) {
-        Navigator.of(context, rootNavigator: true).pop();
-        showSnackbar(
-          context: context,
-          content: Text(AppLocalizations.of(context)!.expenseItemScanFailed),
-        );
+      if (file == null) {
+        // Only a failed pick opened the dialog - a plain cancel never did and
+        // shouldn't be reported as an error.
+        final failed = dialogShown;
+        closeDialog();
+        if (failed && context.mounted) {
+          showSnackbar(
+            context: context,
+            content: Text(AppLocalizations.of(context)!.expenseItemScanFailed),
+          );
+        }
+        return;
       }
-      return;
+
+      if (!context.mounted) return;
+      statusText.value =
+          AppLocalizations.of(context)!.expenseItemScanInProgress;
+
+      final (scan, statusCode) =
+          await ApiService.getInstance().scanReceipt(household, file);
+      closeDialog();
+      if (!context.mounted) return;
+
+      await _openScannedExpense(context, household, scan, statusCode);
+    } finally {
+      closeDialog();
+      statusText.dispose();
     }
+  }
 
-    statusText.value = AppLocalizations.of(context)!.expenseItemScanInProgress;
-
-    final (scan, statusCode) =
-        await ApiService.getInstance().scanReceipt(household, file);
-    if (!context.mounted) return;
-    Navigator.of(context, rootNavigator: true).pop();
-    if (!context.mounted) return;
-
+  Future<void> _openScannedExpense(
+    BuildContext context,
+    Household household,
+    ReceiptScan? scan,
+    int statusCode,
+  ) async {
     if (scan == null) {
       final String message;
       switch (statusCode) {
@@ -140,8 +165,8 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
           household: household,
           expense: Expense(
             name: scan.storeName ?? '',
-            amount: scan.amount ??
-                scan.items.fold(0, (p, i) => p + i.totalPrice),
+            amount:
+                scan.amount ?? scan.items.fold(0, (p, i) => p + i.totalPrice),
             date: scan.date,
             storeAddress: scan.storeAddress,
             // Already persisted by the scan endpoint - reuse it instead of
@@ -155,7 +180,6 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
                 .toList(),
             items: scan.items,
           ),
-          scanStoreAddress: scan.storeAddress,
           scanRawResponse: scan.rawResponse,
         ),
       ),
@@ -170,7 +194,6 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
   @override
   Widget build(BuildContext context) {
     return ExpandableFab(
-      key: _fabKey,
       distance: 70,
       openIcon: const Icon(Icons.add),
       children: [
@@ -195,7 +218,8 @@ class _ExpenseCreateFabState extends State<ExpenseCreateFab> {
         KitchenOwlFab(
           openBuilder: (BuildContext ctx, VoidCallback _) {
             return AddUpdateExpensePage(
-              household: BlocProvider.of<HouseholdCubit>(context).state.household,
+              household:
+                  BlocProvider.of<HouseholdCubit>(context).state.household,
               suggestedNames: Map.fromEntries(
                 BlocProvider.of<ExpenseListCubit>(context)
                     .state

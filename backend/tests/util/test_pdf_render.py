@@ -56,3 +56,6 @@ def test_render_pdf_pages_normalizes_differing_page_widths():
     # Narrower second page gets upscaled to match the widest page instead of
     # leaving a ragged/blank edge.
     assert image.width == wide_page.width
+    # ... and the canvas has to grow with it: the upscaled 100x150 page ends up
+    # the same size as the 200x300 one, so nothing may be cut off at the bottom.
+    assert abs(image.height - 2 * wide_page.height) <= 2

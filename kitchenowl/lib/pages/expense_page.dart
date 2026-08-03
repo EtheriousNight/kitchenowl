@@ -139,26 +139,13 @@ class _ExpensePageState extends State<ExpensePage> {
                           ),
                         if (state.expense.description != null &&
                             state.expense.description!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  AppLocalizations.of(context)!.expenseNotes,
-                                  style: Theme.of(context).textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                Card(
-                                  margin: EdgeInsets.zero,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(16),
-                                    child: KitchenOwlMarkdownBody(
-                                      data: state.expense.description!,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                          Card(
+                            margin: const EdgeInsets.fromLTRB(16, 24, 16, 0),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: KitchenOwlMarkdownBody(
+                                data: state.expense.description!,
+                              ),
                             ),
                           ),
                         const SizedBox(height: 24),

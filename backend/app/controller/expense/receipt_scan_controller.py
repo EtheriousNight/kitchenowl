@@ -7,10 +7,13 @@ from app.errors import InvalidUsage
 from app.helpers import authorize_household
 from app.service import receipt_scanning
 from app.service.receipt_scanning import ReceiptScanServiceError
-from app.util.filename_validator import allowed_file
 from app.util.pdf_render import is_pdf, render_pdf_pages_to_image
 
 expenseScanHousehold = Blueprint("expense_scan", __name__)
+
+# Narrower than ALLOWED_FILE_EXTENSIONS: only formats an OCR provider can
+# actually read - a .txt or .jxl upload would just burn a paid scan.
+RECEIPT_FILE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "pdf"}
 
 
 @expenseScanHousehold.route("/scan-receipt", methods=["POST"])
@@ -25,7 +28,9 @@ def scanReceipt(household_id):
     file = request.files["file"]
     if not file.filename:
         raise InvalidUsage()
-    if not allowed_file(file.filename):
+    if "." not in file.filename:
+        raise InvalidUsage()
+    if file.filename.rsplit(".", 1)[1].lower() not in RECEIPT_FILE_EXTENSIONS:
         raise InvalidUsage()
 
     image_bytes = file.read()
@@ -47,9 +52,13 @@ def scanReceipt(household_id):
     photo_filename = file.filename
     if is_pdf(image_bytes):
         rendered = render_pdf_pages_to_image(image_bytes)
-        if rendered is not None:
-            photo_bytes = rendered
-            photo_filename = "receipt.jpg"
+        if rendered is None:
+            # Storing the PDF itself would hand the app an image it can't
+            # display - better no photo than a broken one.
+            result["photo"] = None
+            return jsonify(result)
+        photo_bytes = rendered
+        photo_filename = "receipt.jpg"
 
     try:
         saved_file = save_image_file(photo_bytes, photo_filename, current_user.id)

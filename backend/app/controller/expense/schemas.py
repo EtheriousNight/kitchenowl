@@ -26,6 +26,9 @@ class AddExpense(Schema):
         factor = fields.Integer(load_default=1)
 
     class Item(Schema):
+        # Set for items that already exist on the expense - those are updated
+        # in place so their row (and id) survives an edit.
+        id = fields.Integer(allow_none=True)
         name = fields.String(required=True, validate=lambda a: a and not a.isspace())
         quantity = fields.Float(required=True)
         unit = fields.String(
@@ -44,9 +47,9 @@ class AddExpense(Schema):
     photo = fields.String()
     category = fields.Integer(allow_none=True)
     paid_by = fields.Nested(User(), required=True)
-    paid_for = fields.List(
-        fields.Nested(User()), required=True, validate=lambda a: len(a) > 0
-    )
+    # Required unless items are given - an expense described by its items
+    # derives the split from them (see addExpense).
+    paid_for = fields.List(fields.Nested(User()))
     items = fields.List(fields.Nested(Item()))
     exclude_from_statistics = fields.Boolean()
 
@@ -58,6 +61,9 @@ class UpdateExpense(Schema):
         factor = fields.Integer(load_default=1)
 
     class Item(Schema):
+        # Set for items that already exist on the expense - those are updated
+        # in place so their row (and id) survives an edit.
+        id = fields.Integer(allow_none=True)
         name = fields.String(required=True, validate=lambda a: a and not a.isspace())
         quantity = fields.Float(required=True)
         unit = fields.String(
@@ -79,51 +85,6 @@ class UpdateExpense(Schema):
     paid_for = fields.List(fields.Nested(User()))
     items = fields.List(fields.Nested(Item()))
     exclude_from_statistics = fields.Boolean()
-
-
-class AddRecurringExpense(Schema):
-    class User(Schema):
-        id = fields.Integer(required=True, validate=lambda a: a > 0)
-        name = fields.String(validate=lambda a: a and not a.isspace())
-        factor = fields.Integer(load_default=1)
-
-    name = fields.String(required=True)
-    amount = fields.Float(required=True)
-    description = fields.String()
-    category = fields.Integer(allow_none=True)
-    paid_by = fields.Nested(User(), required=True)
-    paid_for = fields.List(
-        fields.Nested(User()), required=True, validate=lambda a: len(a) > 0
-    )
-    exclude_from_statistics = fields.Boolean()
-    frequency_unit = fields.String(
-        required=True, validate=lambda a: a in ("day", "week", "month", "year")
-    )
-    interval_count = fields.Integer(load_default=1, validate=lambda a: a > 0)
-    next_run_date = fields.Integer(required=True)
-    end_date = fields.Integer(allow_none=True)
-
-
-class UpdateRecurringExpense(Schema):
-    class User(Schema):
-        id = fields.Integer(required=True, validate=lambda a: a > 0)
-        name = fields.String(validate=lambda a: a and not a.isspace())
-        factor = fields.Integer(load_default=1)
-
-    name = fields.String()
-    amount = fields.Float()
-    description = fields.String()
-    category = fields.Integer(allow_none=True)
-    paid_by = fields.Nested(User())
-    paid_for = fields.List(fields.Nested(User()))
-    exclude_from_statistics = fields.Boolean()
-    frequency_unit = fields.String(
-        validate=lambda a: a in ("day", "week", "month", "year")
-    )
-    interval_count = fields.Integer(validate=lambda a: a > 0)
-    next_run_date = fields.Integer()
-    end_date = fields.Integer(allow_none=True)
-    active = fields.Boolean()
 
 
 class AddExpenseCategory(Schema):

@@ -9,6 +9,7 @@ from app.config import (
     DISABLE_USERNAME_PASSWORD_LOGIN,
 )
 from app.config import SUPPORTED_LANGUAGES, oidc_clients
+from app.controller.expense.receipt_scan_controller import RECEIPT_FILE_EXTENSIONS
 
 health = Blueprint("health", __name__)
 
@@ -20,6 +21,9 @@ def get_health():
         "version": BACKEND_VERSION,
         "min_frontend_version": MIN_FRONTEND_VERSION,
         "oidc_provider": list(oidc_clients.keys()),
+        # So the client's file picker offers exactly what /scan-receipt
+        # accepts instead of keeping a second copy of the list in sync by hand.
+        "receipt_file_extensions": sorted(RECEIPT_FILE_EXTENSIONS),
     }
     if PRIVACY_POLICY_URL:
         info["privacy_policy"] = PRIVACY_POLICY_URL

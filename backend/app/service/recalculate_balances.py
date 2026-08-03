@@ -1,5 +1,5 @@
 from sqlalchemy import func
-from app.models import Expense, ExpensePaidFor, HouseholdMember
+from app.models import Expense, ExpenseItem, ExpensePaidFor, HouseholdMember
 from app import db
 
 
@@ -23,16 +23,24 @@ def recalculateBalances(household_id: int):
                 .scalar_subquery()
             ),
         ).all():
-            factor_sum = (
-                Expense.query.with_entities(
-                    func.sum(ExpensePaidFor.factor).label("factor_sum")
+            if ExpenseItem.query.filter(
+                ExpenseItem.expense_id == paid_for.expense_id
+            ).first():
+                # An expense described by its items owes exactly what those
+                # items cost, so the factor is absolute cents. Renormalizing it
+                # over the expense amount would silently redistribute any
+                # difference between the printed total and the item sum, and
+                # would break as soon as deposit returns push a share negative.
+                owed = paid_for.factor / 100
+            else:
+                factor_sum = (
+                    Expense.query.with_entities(
+                        func.sum(ExpensePaidFor.factor).label("factor_sum")
+                    )
+                    .filter(ExpensePaidFor.expense_id == paid_for.expense_id)
+                    .first()
+                    .factor_sum
                 )
-                .filter(ExpensePaidFor.expense_id == paid_for.expense_id)
-                .first()
-                .factor_sum
-            )
-            member.expense_balance = (
-                member.expense_balance
-                - (paid_for.factor / factor_sum) * paid_for.expense.amount
-            )
+                owed = (paid_for.factor / factor_sum) * paid_for.expense.amount
+            member.expense_balance = member.expense_balance - owed
         member.save()

@@ -18,7 +18,6 @@ void main() {
       "store_address": "Musterstraße 1, 12345 Musterstadt",
       "amount": 5.0,
       "date": 1709649120000,
-      "amount_mismatch": 2.0,
       "raw_response": "{\"store\":{\"name\":\"Test Store\"}}",
       "photo": "fake-uuid.jpg",
     });
@@ -31,7 +30,6 @@ void main() {
       scan.date,
       equals(DateTime.fromMillisecondsSinceEpoch(1709649120000, isUtc: true)),
     );
-    expect(scan.amountMismatch, equals(2.0));
     expect(scan.rawResponse, contains("Test Store"));
     expect(scan.photo, equals("fake-uuid.jpg"));
   });
@@ -46,7 +44,6 @@ void main() {
     expect(scan.items, isEmpty);
     expect(scan.storeAddress, isNull);
     expect(scan.date, isNull);
-    expect(scan.amountMismatch, isNull);
     expect(scan.rawResponse, isNull);
     expect(scan.photo, isNull);
   });

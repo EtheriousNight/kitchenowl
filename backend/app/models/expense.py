@@ -74,6 +74,7 @@ class Expense(Model, DbModelAuthorizeMixin):
             "ExpenseItem",
             back_populates="expense",
             cascade="all, delete-orphan",
+            order_by="ExpenseItem.position, ExpenseItem.id",
         ),
     )
 

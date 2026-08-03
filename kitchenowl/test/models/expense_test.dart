@@ -125,7 +125,7 @@ void main() {
     // Then
     expect(actual, equals(e));
   });
-  test("Expense without items should omit items key", () {
+  test("Expense without items should send an empty items list", () {
     // Given
     final e = Expense(
       id: 1,
@@ -135,7 +135,8 @@ void main() {
       paidFor: [PaidForModel(userId: 5)],
       amount: 105,
     );
-    // Then
-    expect(e.toJson().containsKey("items"), equals(false));
+    // Then: the key has to be present, an omitted one would make the server
+    // keep previously stored items instead of clearing them.
+    expect(e.toJson()["items"], equals([]));
   });
 }

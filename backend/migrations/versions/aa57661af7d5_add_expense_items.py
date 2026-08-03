@@ -30,6 +30,7 @@ def upgrade():
         sa.Column("total_price", sa.Float(), nullable=False),
         sa.Column("assigned_to_id", sa.Integer(), nullable=True),
         sa.Column("warning", sa.String(), nullable=True),
+        sa.Column("position", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(

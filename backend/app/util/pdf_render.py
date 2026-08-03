@@ -39,15 +39,22 @@ def render_pdf_pages_to_image(pdf_bytes: bytes) -> bytes | None:
     finally:
         doc.close()
 
+    # Normalize widths first - the canvas height has to be summed over the
+    # *resized* pages, otherwise a page that gets scaled up overflows the
+    # canvas and the pages below it are cut off.
     width = max(page.width for page in pages)
-    height = sum(page.height for page in pages)
-    stacked = Image.new("RGB", (width, height), "white")
+    pages = [
+        page
+        if page.width == width
+        else page.resize(
+            (width, round(page.height * width / page.width)), Image.LANCZOS
+        )
+        for page in pages
+    ]
+
+    stacked = Image.new("RGB", (width, sum(page.height for page in pages)), "white")
     y = 0
     for page in pages:
-        if page.width != width:
-            page = page.resize(
-                (width, round(page.height * width / page.width)), Image.LANCZOS
-            )
         stacked.paste(page, (0, y))
         y += page.height
 
