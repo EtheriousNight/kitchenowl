@@ -32,12 +32,11 @@ VISION_LLM_MODEL = os.getenv("VISION_LLM_MODEL")
 VISION_LLM_API_URL = os.getenv("VISION_LLM_API_URL")
 
 _PROMPT = (
-    "Du bist ein Kassenbon-Scanner. Analysiere das angehängte Bild eines "
-    "Kassenbons/einer Quittung und extrahiere die Daten exakt gemäß dem "
-    "vorgegebenen JSON-Schema. Antworte ausschließlich mit validem JSON, das "
-    "dem Schema entspricht - kein Fließtext, keine Markdown-Codeblöcke. "
-    "Abzüge wie Pfandrückgaben, Rabatte oder Gutscheine sind eigene Positionen "
-    "mit negativem Preis - lass sie nicht weg."
+    "You are a receipt scanner. Analyse the attached image of a receipt and "
+    "extract the data exactly according to the given JSON schema. Reply with "
+    "valid JSON matching the schema only - no prose, no markdown code blocks. "
+    "Deductions such as deposit returns, discounts or vouchers are separate "
+    "line items with a negative price - do not leave them out."
 )
 
 
@@ -59,51 +58,51 @@ JSON_SCHEMA = {
         "properties": {
             "date": {
                 "description": (
-                    "Datum und ggf. Uhrzeit des Kassenbons im ISO-8601-Format "
-                    "'YYYY-MM-DDTHH:MM:SS' (24-Stunden-Format), z.B. '2024-03-05T14:32:00'. "
-                    "Falls keine Uhrzeit auf dem Beleg erkennbar ist, nur 'YYYY-MM-DD'. "
-                    "Leerstring, falls kein Datum auf dem Beleg zu finden ist. "
-                    "Wichtig: deutsche/europäische Kassenbons verwenden das Format "
-                    "TT.MM.JJJJ (Tag.Monat.Jahr), NICHT MM/DD/JJJJ - '05.03.2024' ist "
-                    "der 5. März 2024, nicht der 3. Mai."
+                    "Date and, if printed, time of the receipt in ISO 8601 format "
+                    "'YYYY-MM-DDTHH:MM:SS' (24-hour clock), e.g. '2024-03-05T14:32:00'. "
+                    "Only 'YYYY-MM-DD' if no time is readable on the receipt. "
+                    "Empty string if no date can be found on the receipt. "
+                    "Important: European receipts use the format DD.MM.YYYY "
+                    "(day.month.year), NOT MM/DD/YYYY - '05.03.2024' is the "
+                    "5th of March 2024, not the 3rd of May."
                 ),
                 "type": "string",
             },
             "items": {
                 "items": {
                     "properties": {
-                        "anzahl": {
-                            "description": "Nur Zahlen/Nummern mit Kommastellen",
+                        "name": {
+                            "description": "Name of the item as printed on the receipt",
                             "type": "string",
                         },
-                        "artikel": {
-                            "description": "Name des Artikels vom Zettel",
+                        "quantity": {
+                            "description": "Digits only, decimals allowed",
                             "type": "string",
                         },
-                        "gesamtpreis": {
-                            "description": "Gesamtpreis des Artikels (Anzahl * preis)",
+                        "total_price": {
+                            "description": "Total price of the item (quantity * unit_price)",
                             "type": "string",
                         },
-                        "preis": {
-                            "description": "Preis pro Stück, kg, g",
-                            "type": "string",
-                        },
-                        "wert": {
+                        "unit": {
                             "enum": ["stk", "kg", "g", "ml", "l"],
                             "type": "string",
                         },
-                        "warnung": {
-                            "description": "Zeigt an, ob die OCR-Anzahl unsicher ist (z.B. 'Narzissen: OCR-Anzahl könnte falsch sein').",
+                        "unit_price": {
+                            "description": "Price per piece, kg, g",
+                            "type": "string",
+                        },
+                        "warning": {
+                            "description": "Indicates whether the OCR quantity is uncertain (e.g. 'Daffodils: OCR quantity might be wrong').",
                             "type": "string",
                         },
                     },
                     "required": [
-                        "anzahl",
-                        "artikel",
-                        "gesamtpreis",
-                        "preis",
-                        "wert",
-                        "warnung",
+                        "name",
+                        "quantity",
+                        "total_price",
+                        "unit",
+                        "unit_price",
+                        "warning",
                     ],
                     "type": "object",
                 },
@@ -214,21 +213,20 @@ def _parse_datetime(value: Any) -> int | None:
 
 def _mapItem(raw: dict[str, Any]) -> dict[str, Any] | None:
     try:
-        name = raw["artikel"]
-        quantity = _parse_float(raw["anzahl"])
-        unit_price = _parse_float(raw["preis"])
-        total_price = _parse_float(raw["gesamtpreis"])
-        unit = raw["wert"]
+        name = raw["name"]
+        quantity = _parse_float(raw["quantity"])
+        unit_price = _parse_float(raw["unit_price"])
+        total_price = _parse_float(raw["total_price"])
+        unit = raw["unit"]
         if quantity is None or unit_price is None or total_price is None:
             return None
-        warnung = raw.get("warnung")
         return {
             "name": name,
             "quantity": quantity,
             "unit": unit,
             "unit_price": unit_price,
             "total_price": total_price,
-            "warning": warnung or None,
+            "warning": raw.get("warning") or None,
         }
     except (KeyError, TypeError):
         return None

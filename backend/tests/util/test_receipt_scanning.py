@@ -46,12 +46,12 @@ def _annotation(**overrides) -> dict:
         },
         "items": [
             {
-                "artikel": "Milch",
-                "anzahl": "2",
-                "preis": "1,5",
-                "gesamtpreis": "3,0",
-                "wert": "stk",
-                "warnung": "",
+                "name": "Milch",
+                "quantity": "2",
+                "unit_price": "1,5",
+                "total_price": "3,0",
+                "unit": "stk",
+                "warning": "",
             }
         ],
         "summary": {"total_items": "1", "total_amount": "3,0"},
